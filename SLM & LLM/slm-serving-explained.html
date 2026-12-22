@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serving an SLM with vLLM, explained · companion to the 23 animations</title>
+<style>
+:root{--bg:#f6f5f1;--paper:#fff;--ink:#1d2430;--muted:#5f6673;--line:#d9dbe0;--acc:#0b7a62;--accSoft:#e3f2ec;--warn:#8a5a00;--warnSoft:#fff4d6;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 var(--sans)}
+a{color:var(--acc)}
+.skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:#fff;padding:6px;z-index:9}
+.layout{display:grid;grid-template-columns:280px minmax(0,1fr);max-width:1260px;margin:0 auto}
+nav.toc{position:sticky;top:0;height:100vh;overflow:auto;padding:22px 16px;border-right:1px solid var(--line);font-size:14.5px}
+nav.toc h2{font-size:15px;margin:0 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+nav.toc ol{list-style:none;margin:0;padding:0}
+nav.toc li{margin:2px 0}
+nav.toc a{display:block;padding:5px 8px;border-radius:6px;color:var(--ink);text-decoration:none}
+nav.toc a:hover{background:var(--accSoft)}
+nav.toc .grp{font-weight:700;margin-top:12px}
+nav.toc .sub a{padding-left:22px;font-size:13.5px;color:var(--muted)}
+main{padding:28px 40px 80px;max-width:900px}
+@media (max-width:920px){.layout{display:block}nav.toc{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}main{padding:18px}}
+h1{font-size:2.05rem;line-height:1.2;margin:.2rem 0 .4rem}
+h2{font-size:1.5rem;line-height:1.3;margin:3rem 0 .6rem;padding-top:1.2rem;border-top:2px solid var(--line)}
+h3{font-size:1.15rem;margin:2rem 0 .4rem}
+.kicker{font-size:.85rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0}
+.lead{font-size:1.08rem}
+.box{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:14px 0}
+.why{background:var(--accSoft);border-left:4px solid var(--acc);border-radius:0 8px 8px 0;padding:10px 14px;margin:12px 0}
+.verify{background:var(--warnSoft);border-left:4px solid var(--warn);border-radius:0 8px 8px 0;padding:8px 12px;font-size:.95rem;margin:10px 0}
+.formula{font-family:var(--mono);background:var(--paper);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:6px;padding:10px 14px;margin:12px 0;overflow-x:auto;white-space:pre}
+code{font-family:var(--mono);font-size:.9em;background:#eceef1;padding:0 .25em;border-radius:3px}
+pre{font-family:var(--mono);background:#1f2630;color:#f2f4f7;padding:12px 14px;border-radius:8px;overflow:auto;font-size:.88rem;line-height:1.5}
+pre code{background:none;padding:0;color:inherit}
+table{border-collapse:collapse;width:100%;background:var(--paper);font-size:.95rem;margin:12px 0}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:#eef0f3}
+.scene{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:6px 20px 14px;margin:22px 0}
+.scene h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.num{font-family:var(--mono);font-size:.85rem;color:var(--acc);border:2px solid var(--acc);border-radius:7px;padding:0 7px}
+.open{margin-left:auto;font-size:.88rem;font-weight:600;border:1.5px solid var(--acc);border-radius:7px;padding:2px 10px;text-decoration:none}
+.open:hover{background:var(--accSoft)}
+.lbl{font-weight:700;color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;margin:12px 0 2px}
+ol.steps li,ul li{margin:3px 0}
+details{border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:6px;padding:6px 12px;margin:12px 0;background:#fbfbfa}
+details summary{cursor:pointer;font-weight:600}
+.tag{display:inline-block;font-size:.75rem;font-weight:700;border:1px dashed currentColor;border-radius:10px;padding:0 7px;color:var(--warn)}
+figure{margin:16px 0;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px}
+figcaption{font-size:.9rem;color:var(--muted);margin-top:6px}
+svg{width:100%;height:auto;display:block}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+footer{margin-top:3rem;font-size:.85rem;color:var(--muted)}
+@media print{nav.toc,.skip,.open{display:none!important}.layout{display:block}main{max-width:none;padding:0}body{background:#fff;font-size:11pt}
+  .scene,figure,table,details{break-inside:avoid}details{display:block}details>*{display:block}pre{background:#fff;color:#000;border:1px solid #999}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+<h2>Contents</h2>
+<ol>
+<li><a href="#start">How to use this page</a></li>
+<li class="grp"><a href="#what">A · What is an SLM?</a></li>
+<li class="grp"><a href="#why">B · Why use an SLM?</a></li>
+<li class="grp"><a href="#problem">C · Why serving is hard</a></li>
+<li class="grp"><a href="#p1">1 · How an SLM writes text</a></li>
+<li class="sub"><a href="#s1-1">1.1 Text becomes tokens</a></li><li class="sub"><a href="#s1-2">1.2 Token id becomes a vector</a></li><li class="sub"><a href="#s1-3">1.3 Up through 28 layers</a></li><li class="sub"><a href="#s1-4">1.4 Pick the next token</a></li><li class="sub"><a href="#s1-5">1.5 Prefill once, then decode</a></li>
+<li class="grp"><a href="#p2">2 · The KV cache and GPU memory</a></li>
+<li class="sub"><a href="#s2-1">2.1 Without a cache: recompute</a></li><li class="sub"><a href="#s2-2">2.2 With a cache: reuse</a></li><li class="sub"><a href="#s2-3">2.3 Weights and KV share memory</a></li>
+<li class="grp"><a href="#p3">3 · Shrinking memory with quantization</a></li>
+<li class="sub"><a href="#s3-1">3.1 Fewer bytes per weight</a></li><li class="sub"><a href="#s3-2">3.2 FP8 KV halves the cache</a></li><li class="sub"><a href="#s3-3">3.3 Same GPU, more tokens</a></li>
+<li class="grp"><a href="#p4">4 · Inside a vLLM server</a></li>
+<li class="sub"><a href="#s4-1">4.1 One request, end to end</a></li>
+<li class="grp"><a href="#p5">5 · PagedAttention</a></li>
+<li class="sub"><a href="#s5-1">5.1 KV lives in 16-token blocks</a></li><li class="sub"><a href="#s5-2">5.2 Six requests: reserve vs page</a></li><li class="sub"><a href="#s5-3">5.3 Block size, by the numbers</a></li>
+<li class="grp"><a href="#p6">6 · Continuous batching</a></li>
+<li class="sub"><a href="#s6-1">6.1 Static batching wastes slots</a></li><li class="sub"><a href="#s6-2">6.2 Schedule at every step</a></li><li class="sub"><a href="#s6-3">6.3 Static vs continuous</a></li><li class="sub"><a href="#s6-4">6.4 Late arrivals wait in queue</a></li>
+<li class="grp"><a href="#p7">7 · Prefix caching</a></li>
+<li class="sub"><a href="#s7-1">7.1 A radix tree shares prefixes</a></li>
+<li class="grp"><a href="#p8">8 · Serve and measure with vLLM</a></li>
+<li class="sub"><a href="#s8-1">8.1 One command to serve</a></li><li class="sub"><a href="#s8-2">8.2 Call it like OpenAI</a></li><li class="sub"><a href="#s8-3">8.3 Measure TTFT and TPOT</a></li>
+<li class="grp"><a href="#together">Putting it all together</a></li>
+<li><a href="#cheat">Numbers cheat sheet</a></li>
+<li><a href="#glossary">Glossary</a></li>
+<li><a href="#verify">Check before you teach</a></li>
+</ol>
+</nav>
+
+<main id="main">
+<header id="start">
+<p class="kicker">Companion notes · 23 animations</p>
+<h1>Serving a Small Language Model with vLLM, explained</h1>
+<p class="lead">This page explains, in plain words, every animation in <code>slm-serving-essentials-animations.html</code>. It runs from <strong>what an SLM is</strong>, through <strong>why</strong> serving one to many people is hard, to <strong>how</strong> vLLM solves each problem.</p>
+<div class="box">
+<strong>How to use this page.</strong>
+<ul>
+<li>Keep both files in the same folder. Each scene below has an <strong>Open animation</strong> link that jumps straight to that scene in the animations file.</li>
+<li>Scene numbers here match the badges in the animations file (1.1 to 8.3).</li>
+<li>Play the animation with Step, then read its section: <em>What you see</em>, <em>Step by step</em>, <em>Key numbers</em> and <em>Why it matters</em>.</li>
+<li>Labels marked <span class="tag">illustrative</span> are example values chosen for the picture. Labels marked <span class="tag">verify</span> are flag names or internals to check against the vLLM version you install. Every other number is calculated from a formula shown on this page.</li>
+</ul>
+</div>
+<figure>
+<svg viewBox="0 0 880 170" role="img" aria-labelledby="flowT flowD">
+<title id="flowT">The learning path</title>
+<desc id="flowD">Three stages left to right: What is an SLM, Why serving it is hard, How vLLM serves it. Under them, the eight parts of the animations: 1 how an SLM writes text and 2 the KV cache and memory lead to the problem; 3 quantization, 4 inside vLLM, 5 PagedAttention, 6 continuous batching, 7 prefix caching and 8 serve and measure are the solutions.</desc>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5f6673"/></marker></defs>
+<g font-family="system-ui,sans-serif" font-size="15">
+<rect x="10" y="12" width="250" height="50" rx="10" fill="#fff" stroke="#1d2430" stroke-width="1.5"/><text x="135" y="43" text-anchor="middle" font-weight="700" fill="#1d2430">What is an SLM?</text>
+<rect x="315" y="12" width="250" height="50" rx="10" fill="#fff" stroke="#1d2430" stroke-width="1.5"/><text x="440" y="43" text-anchor="middle" font-weight="700" fill="#1d2430">Why is serving hard?</text>
+<rect x="620" y="12" width="250" height="50" rx="10" fill="#e3f2ec" stroke="#0b7a62" stroke-width="2"/><text x="745" y="43" text-anchor="middle" font-weight="700" fill="#1d2430">How vLLM serves it</text>
+<line x1="262" y1="37" x2="311" y2="37" stroke="#5f6673" stroke-width="1.5" marker-end="url(#ar)"/><line x1="567" y1="37" x2="616" y2="37" stroke="#5f6673" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="135" y="95" text-anchor="middle" fill="#5f6673">sections A, B</text>
+<text x="440" y="95" text-anchor="middle" fill="#1d2430">C · Part 1 tokens to text</text>
+<text x="440" y="118" text-anchor="middle" fill="#1d2430">Part 2 KV cache and memory</text>
+<text x="745" y="95" text-anchor="middle" fill="#1d2430">3 quantization · 4 inside vLLM</text>
+<text x="745" y="118" text-anchor="middle" fill="#1d2430">5 PagedAttention · 6 batching</text>
+<text x="745" y="141" text-anchor="middle" fill="#1d2430">7 prefix caching · 8 serve, measure</text>
+</g>
+</svg>
+<figcaption>The page follows this path. Parts 1 and 2 build the understanding needed to see the problem; Parts 3 to 8 are vLLM's answers.</figcaption>
+</figure>
+</header>
+
+<!-- ================= A ================= -->
+<section id="what">
+<h2>A · What is a Small Language Model?</h2>
+<p>A <strong>language model</strong> is a program that, given some text, predicts which piece of text should come next. Repeating that prediction one piece at a time produces sentences, answers and code.</p>
+<p>A <strong>Small Language Model (SLM)</strong> is a language model with relatively few <strong>parameters</strong>, the learned numbers inside the model. There is no official cutoff. In practice the term usually means models from a few hundred million up to roughly ten billion parameters, small enough to run on one GPU, a laptop or even a phone. Large hosted models are many times bigger.</p>
+<p>Throughout the animations we use one real SLM, <strong>Qwen2.5-1.5B-Instruct</strong>: about 1.5 billion parameters, tuned to follow chat instructions. The Qwen2.5 family also has 0.5B, 3B, 7B and larger versions.</p>
+<table>
+<thead><tr><th>Fact about Qwen2.5-1.5B-Instruct</th><th>Value</th><th>Used in</th></tr></thead>
+<tbody>
+<tr><td>Parameters</td><td>≈ 1.54 billion <span class="tag">verify</span></td><td>2.3, 3.1, 3.3</td></tr>
+<tr><td>Layers (repeated blocks)</td><td>28</td><td>1.3, 1.5</td></tr>
+<tr><td>Query heads per layer</td><td>12</td><td>1.2, 1.3</td></tr>
+<tr><td>Key/value heads per layer</td><td>2</td><td>1.3, 1.5</td></tr>
+<tr><td>Head dimension</td><td>128</td><td>1.2, 1.5</td></tr>
+<tr><td>Hidden size (vector length)</td><td>12 × 128 = 1536</td><td>1.2</td></tr>
+</tbody>
+</table>
+<p>Every animation follows one request: <strong>“Explain KV cache in one sentence”</strong>.</p>
+</section>
+
+<!-- ================= B ================= -->
+<section id="why">
+<h2>B · Why teams choose an SLM</h2>
+<ul>
+<li><strong>Cost.</strong> Fewer parameters means less memory and less computing per token, so a cheaper GPU, or a CPU, can run it.</li>
+<li><strong>Speed.</strong> Less work per token usually means faster replies on the same hardware.</li>
+<li><strong>Privacy and control.</strong> You can run it on your own machines, so data never leaves them.</li>
+<li><strong>Offline and edge use.</strong> It fits on laptops, phones and small servers without an internet connection.</li>
+<li><strong>Easy to customise.</strong> Fine-tuning a small model for one job is cheaper and quicker than fine-tuning a large one.</li>
+</ul>
+<p>The trade-off is capability: an SLM knows less and reasons less well than a large model, so it suits focused tasks (classification, extraction, summaries, routine chat, tool calls) better than open-ended expert questions.</p>
+<div class="why"><strong>The serving question.</strong> Running an SLM for yourself is easy. Running it as a service that answers hundreds of people at once, quickly and cheaply, is the hard part. That is what the rest of this page is about.</div>
+</section>
+
+<!-- ================= C ================= -->
+<section id="problem">
+<h2>C · Why serving an SLM is hard, and why vLLM exists</h2>
+<p>A model answers by repeating one step: read the text so far, predict one more token, append it, repeat. A simple program can do this for one user. With many users, three problems appear:</p>
+<ol>
+<li><strong>The GPU sits mostly idle.</strong> Each step must read every weight from GPU memory (about 3.08 GB for our model) just to make one token. Reading is slow compared with calculating, so with one user at a time the GPU's calculating units mostly wait. <em>Fix: serve many users in the same step (batching, Part 6).</em></li>
+<li><strong>Memory runs out.</strong> Every user's conversation needs its own working memory, the KV cache (Part 2). Reserving a big fixed chunk per user wastes most of it. <em>Fix: hand memory out in small blocks only when needed (PagedAttention, Part 5), and store numbers in fewer bits (Part 3).</em></li>
+<li><strong>The same work is repeated.</strong> Many requests start with the same system prompt; recomputing it each time wastes time. <em>Fix: keep and reuse it (prefix caching, Part 7).</em></li>
+</ol>
+<p>An <strong>inference engine</strong> is software that solves these problems for you behind a standard API. <strong>vLLM</strong> is a widely used open-source engine for serving models on GPUs to many users. Parts 4 to 8 show how it works.</p>
+</section>
+
+<!-- ================= PART 1 ================= -->
+<section id="p1">
+<h2>1 · How an SLM writes text</h2>
+<p>Before we can serve a model well, we need to see what one request actually costs. These five animations follow our request from text to the first word of the answer.</p>
+
+<div class="scene" id="s1-1"><h3><span class="num">1.1</span>Text becomes tokens<a class="open" href="slm-serving-essentials-animations.html#1.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The sentence “Explain KV cache in one sentence” is cut into pieces (<strong>tokens</strong>). Then special marker tokens wrap them, and finally each user token gets a number (an <strong>id</strong>).</p>
+<p class="lbl">Step by step</p>
+<ol class="steps">
+<li>Dashed cut marks split the sentence into six tokens: <code>Explain</code>, <code>␣KV</code>, <code>␣cache</code>, <code>␣in</code>, <code>␣one</code>, <code>␣sentence</code>. The ␣ shows a leading space, which belongs to the token. The exact split is <span class="tag">illustrative</span>.</li>
+<li>The <strong>chat template</strong> wraps the message in role markers: a system turn, <code>&lt;|im_start|&gt;user … &lt;|im_end|&gt;</code>, and an open <code>&lt;|im_start|&gt;assistant</code> turn where the reply will go. A blinking cursor marks that spot. The default system text is marked <span class="tag">verify</span>.</li>
+<li>Each token becomes an id: a whole number between 0 and V−1, where V is the vocabulary size (the ids shown are <span class="tag">illustrative</span>).</li>
+</ol>
+<div class="why"><strong>Why it matters.</strong> The model only ever sees numbers. The template adds tokens you did not type, so the real prompt is longer than the user's words, and every token costs memory and time.</div>
+<details><summary>Check yourself: why does the reply start after <code>&lt;|im_start|&gt;assistant</code>?</summary><p>The template leaves the assistant turn open; the model continues the text from there, which is how it knows it is now answering.</p></details>
+</div>
+
+<div class="scene" id="s1-2"><h3><span class="num">1.2</span>Token id becomes a vector<a class="open" href="slm-serving-essentials-animations.html#1.2">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The token <code>␣cache</code> (id 6500, <span class="tag">illustrative</span>) slides into a tall table, one row lights up, and that row turns upright into a column of numbers that then splits into 12 slices.</p>
+<ol class="steps">
+<li>The <strong>embedding table</strong> E has one row per vocabulary entry (V rows) and d columns. The id picks its row.</li>
+<li>That row is the token's <strong>vector</strong> x: a list of d = 1536 numbers that the model can calculate with.</li>
+<li>The vector splits into 12 slices of 128, h1 to h12, one per query head: 12 × 128 = 1536.</li>
+</ol>
+<div class="formula">d = query heads × head dimension = 12 × 128 = 1536</div>
+<div class="why"><strong>Why it matters.</strong> From here on every token is a 1536-number vector; the 12 heads let attention look at different relationships in parallel.</div>
+</div>
+
+<div class="scene" id="s1-3"><h3><span class="num">1.3</span>Up through 28 layers<a class="open" href="slm-serving-essentials-animations.html#1.3">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A tower of 28 thin bars (layers L1 to L28) on the left, and a zoomed view of one layer on the right. Six token vectors climb the tower while a counter runs from 1 to 28. At the top, the vector at the last position is enlarged and points to a “?”, the next token.</p>
+<ol class="steps">
+<li><strong>Inside one layer</strong> are two parts. <strong>Attention</strong> lets each token look at earlier tokens. Here 12 query heads (Q) share just 2 key/value heads (K, V): 6 queries per KV pair, called <strong>grouped-query attention</strong>. Then an <strong>MLP</strong> transforms each vector on its own. Each part ends with a “+”, the <strong>residual add</strong> that adds the input back to the output.</li>
+<li>The vectors pass through all 28 layers in turn; finished layers turn green.</li>
+<li>Only the <strong>last position</strong> is needed to predict the next token.</li>
+</ol>
+<div class="formula">12 query heads ÷ 2 KV heads = 6 queries share each KV pair</div>
+<div class="why"><strong>Why it matters.</strong> Producing one token means running all 28 layers, and every layer's weights must be read from memory each time. That reading is the cost serving tries to share.</div>
+</div>
+
+<div class="scene" id="s1-4"><h3><span class="num">1.4</span>Pick the next token<a class="open" href="slm-serving-essentials-animations.html#1.4">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The last vector, h_last, is multiplied by the output matrix (× W_out). Bars appear for four candidate tokens, The, A, KV and In, then change into percentages. “The” gets a tick and flies up to sit after <code>&lt;|im_start|&gt;assistant</code>.</p>
+<ol class="steps">
+<li><strong>Logits</strong>: the multiplication gives one score per vocabulary entry. The four shown are 6.2, 5.5, 3.9 and 2.7 <span class="tag">illustrative</span>.</li>
+<li><strong>Softmax</strong> turns scores into probabilities that add up to 100%: 61%, 31%, 6%, 2%.</li>
+<li>One token is picked, either the most likely (<strong>argmax</strong>) or at random by probability (<strong>sampling</strong>), and appended. The whole loop repeats until the model emits the end marker <code>&lt;|im_end|&gt;</code>.</li>
+</ol>
+<div class="formula">p_i = e^(z_i) / Σ_j e^(z_j)</div>
+<div class="why"><strong>Why it matters.</strong> One pass gives exactly one new token. A 200-token answer needs 200 passes, so the speed of each pass decides how fast the answer streams.</div>
+</div>
+
+<div class="scene" id="s1-5"><h3><span class="num">1.5</span>Prefill once, then decode<a class="open" href="slm-serving-essentials-animations.html#1.5">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A GPU timeline. First one wide block containing all the prompt tokens (prefill), then a row of small blocks, one token each (decode). Under it, a row of hatched squares grows, one per token: the KV cache. Last, a formula builds term by term.</p>
+<ol class="steps">
+<li><strong>Prefill</strong>: all N prompt tokens are processed together in one pass. This is heavy on calculation but runs in parallel. It writes KV for all of them at once (8 squares in the picture).</li>
+<li><strong>Decode</strong>: each later pass handles just one new token (t1 to t6) and adds one square. The count grows from 8 to 14.</li>
+<li>The size of one square, the KV for one token, is calculated.</li>
+</ol>
+<div class="formula">KV per token = 2 (K and V) × 28 layers × 2 KV heads × 128 head dim × 2 bytes
+             = 28,672 bytes = 28 KiB per token
+KV for n tokens = n × 28 KiB</div>
+<p>The timeline widths are an <span class="tag">illustrative shape</span>.</p>
+<div class="why"><strong>Why it matters.</strong> Prefill time sets how long the user waits for the first word (time to first token). Decode speed sets how fast the rest streams. Every token leaves 28 KiB behind, and that memory adds up quickly with many users.</div>
+<details><summary>Check yourself: how much KV does a 1,000-token conversation need?</summary><p>1,000 × 28,672 B = 28.7 MB (about 27.3 MiB), for one user.</p></details>
+</div>
+</section>
+
+<!-- ================= PART 2 ================= -->
+<section id="p2">
+<h2>2 · The KV cache and GPU memory</h2>
+<p>Part 1 showed that each token leaves keys and values behind. This part shows why keeping them (the KV cache) is essential, and how it competes with the model's weights for GPU memory.</p>
+
+<div class="scene" id="s2-1"><h3><span class="num">2.1</span>Without a cache: recompute<a class="open" href="slm-serving-essentials-animations.html#2.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A grid: columns are token positions 1 to 11, rows are passes (prefill, then decode steps 1 to 5). Filled green circles mean “computed”. Each row is longer than the last, and a counter climbs to 51.</p>
+<ol class="steps">
+<li>Prefill computes the 6 prompt positions.</li>
+<li>With nothing stored, decode step 1 must recompute all 7 positions, step 2 all 8, and so on to 11.</li>
+<li>Total: 6 + 7 + 8 + 9 + 10 + 11 = 51 position computations.</li>
+</ol>
+<div class="formula">work without a cache grows like n²  (every step redoes everything before it)</div>
+</div>
+
+<div class="scene" id="s2-2"><h3><span class="num">2.2</span>With a cache: reuse<a class="open" href="slm-serving-essentials-animations.html#2.2">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The same grid, but earlier positions are now hatched squares (“read KV”) and only one new circle is computed per step. The counter stops at 11.</p>
+<ol class="steps">
+<li>Attention only looks backwards, so the keys and values of past tokens never change. They can be computed once and stored: the <strong>KV cache</strong>.</li>
+<li>Each decode step reads the stored squares and computes just the new position.</li>
+<li>Total: 6 + 1 × 5 = 11 computations instead of 51.</li>
+</ol>
+<div class="why"><strong>Why it matters.</strong> The KV cache turns n² work into n work. Every engine uses it. The price is memory: 28 KiB per token per user, kept as long as the request lives.</div>
+</div>
+
+<div class="scene" id="s2-3"><h3><span class="num">2.3</span>Weights and KV share memory<a class="open" href="slm-serving-essentials-animations.html#2.3">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>One long bar for GPU memory. A dashed cap line appears, then blocks fill in: weights, activations, then many small KV squares. Lines of arithmetic appear below, and request dots A to F move onto the KV area.</p>
+<ol class="steps">
+<li>GPU of 24 GB <span class="tag">illustrative</span>. vLLM uses only a share of it, set by <code>gpu_memory_utilization 0.9</code> <span class="tag">verify</span>: 24 × 0.9 = 21.6 GB.</li>
+<li>Weights: 1.54 billion parameters × 2 bytes ≈ 3.08 GB. Activations (temporary working space): about 1 GB <span class="tag">illustrative</span>.</li>
+<li>Everything left is KV cache: 21.6 − 3.08 − 1.0 ≈ 17.5 GB.</li>
+<li>That holds 17.52 GB ÷ 28,672 B ≈ 611,000 tokens, or about 298 requests of 2,048 tokens each.</li>
+</ol>
+<div class="why"><strong>Why it matters.</strong> For a small model, the weights are a minor part of memory; the KV cache sets how many users fit at once. Parts 3, 5 and 7 are all ways to fit more requests into that space.</div>
+</div>
+</section>
+
+<!-- ================= PART 3 ================= -->
+<section id="p3">
+<h2>3 · Shrinking memory with quantization</h2>
+<p><strong>Quantization</strong> stores numbers with fewer bits. Smaller weights leave more room for KV and are faster to read; a smaller KV cache fits more tokens. The cost is a small rounding error, which you check on your own tasks.</p>
+
+<div class="scene" id="s3-1"><h3><span class="num">3.1</span>Fewer bytes per weight<a class="open" href="slm-serving-essentials-animations.html#3.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>Three rows (16-bit, 8-bit, 4-bit), each with a small grid of weights that gets thinner and a bar that gets shorter.</p>
+<div class="formula">weight memory = parameters × bytes per weight</div>
+<table><thead><tr><th>Format</th><th>Bytes per weight</th><th>Weight memory (1.54 B params)</th></tr></thead>
+<tbody><tr><td>16-bit</td><td>2</td><td>3.08 GB</td></tr><tr><td>8-bit</td><td>1</td><td>1.54 GB</td></tr><tr><td>4-bit</td><td>0.5</td><td>0.77 GB</td></tr></tbody></table>
+<p>Real quantized files are slightly larger because they also store scales and other overhead.</p>
+</div>
+
+<div class="scene" id="s3-2"><h3><span class="num">3.2</span>FP8 KV halves the cache<a class="open" href="slm-serving-essentials-animations.html#3.2">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The KV formula from 1.5 appears, then again with the last term changed from 2 bytes to 1. Below, a row of 12 large squares (16-bit) and a row of 24 half-size squares (8-bit) in the same width.</p>
+<div class="formula">16-bit KV: 2 × 28 × 2 × 128 × 2 B = 28,672 B per token
+ 8-bit KV: 2 × 28 × 2 × 128 × 1 B = 14,336 B per token
+17.52 GB ÷ 28,672 B ≈ 611k tokens   →   17.52 GB ÷ 14,336 B ≈ 1,222k tokens</div>
+<p>In vLLM this is the <code>--kv-cache-dtype fp8</code> option <span class="tag">verify</span>. The 17.52 GB comes from the illustrative GPU in 2.3.</p>
+</div>
+
+<div class="scene" id="s3-3"><h3><span class="num">3.3</span>Same GPU, more tokens<a class="open" href="slm-serving-essentials-animations.html#3.3">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>Two stacked bars inside the same 21.6 GB budget: dark weights, a grey activations slice and a hatched KV area, with a token count at the end of each.</p>
+<table><thead><tr><th>Setup</th><th>Weights</th><th>KV memory</th><th>KV tokens</th></tr></thead>
+<tbody><tr><td>16-bit weights, 16-bit KV</td><td>3.08 GB</td><td>17.52 GB</td><td>≈ 611k</td></tr>
+<tr><td>4-bit weights, 8-bit KV</td><td>0.77 GB <span class="tag">verify</span></td><td>19.83 GB</td><td>≈ 1,383k</td></tr></tbody></table>
+<div class="why"><strong>Why it matters.</strong> Quantizing both weights and KV more than doubles how many tokens, and so how many users, fit on the same GPU.</div>
+</div>
+</section>
+
+<!-- ================= PART 4 ================= -->
+<section id="p4">
+<h2>4 · Inside a vLLM server</h2>
+<p>Now we switch from one request to a running service. This part shows the path a request takes; Parts 5 to 7 open up what happens inside.</p>
+<div class="scene" id="s4-1"><h3><span class="num">4.1</span>One request, end to end<a class="open" href="slm-serving-essentials-animations.html#4.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A speech bubble with our prompt appears over a client box, shrinks into dot A, and travels right through three boxes inside a dashed “vLLM” frame: API server, engine core, GPU. Then small chips t1, t2, t3 … stream back to the client.</p>
+<ol class="steps">
+<li>The client sends an HTTP <code>POST /v1/chat/completions</code>, the same request shape as the OpenAI API.</li>
+<li>The <strong>API server</strong> receives it, applies the chat template and tokenizes (1.1).</li>
+<li>The <strong>engine core</strong> schedules it alongside other requests (Parts 5 to 7).</li>
+<li>The <strong>GPU</strong> runs Qwen2.5-1.5B-Instruct (1.2 to 1.5).</li>
+<li>Output tokens are turned back into text and <strong>streamed</strong> to the client one by one.</li>
+</ol>
+<div class="why"><strong>Why it matters.</strong> Because the API matches OpenAI's, existing client code works by changing one URL (8.2). Everything clever happens in the engine core and GPU.</div>
+</div>
+</section>
+
+<!-- ================= PART 5 ================= -->
+<section id="p5">
+<h2>5 · PagedAttention: memory in small blocks</h2>
+<p>vLLM's first big idea. Instead of one big fixed chunk of KV memory per request, it hands out small fixed-size <strong>blocks</strong>, the way an operating system hands out pages of memory.</p>
+
+<div class="scene" id="s5-1"><h3><span class="num">5.1</span>KV lives in 16-token blocks<a class="open" href="slm-serving-essentials-animations.html#5.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>Three empty 4 × 4 grids (blocks of 16 slots). Request A writes 40 tokens; slots fill one by one until the counter reads n = 40. The last 8 slots stay empty and are outlined.</p>
+<div class="formula">blocks needed = ⌈n / 16⌉ = ⌈40 / 16⌉ = 3
+free slots in the last block = 3 × 16 − 40 = 8</div>
+<p>Block size 16 is vLLM's usual default <span class="tag">verify</span>.</p>
+<div class="why"><strong>Why it matters.</strong> A request never wastes more than one partly filled block (at most 15 slots).</div>
+</div>
+
+<div class="scene" id="s5-2"><h3><span class="num">5.2</span>Six requests: reserve vs page<a class="open" href="slm-serving-essentials-animations.html#5.2">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>Two memory panels of 32 blocks (4 tokens per block, 32-token maximum, <span class="tag">illustrative sizes</span>). Each block shows its owner (R1 to R6) and a bar for how full it is. The left panel reserves; the right panel pages.</p>
+<ol class="steps">
+<li><strong>Reserve max length (left)</strong>: each request takes 8 blocks in a row “just in case”. Only 4 requests fit; most of their blocks are hatched “reserved but empty”, and R5 and R6 must wait.</li>
+<li><strong>Paged (right)</strong>: each request takes a block only when its last one is full, from anywhere in memory. A <strong>block table</strong> per request records which blocks it owns, in order (for example R1 → 3, 17, 21).</li>
+<li>When R2 finishes, its blocks return to the free pool at once. At the end the left panel runs 4 requests with R6 still waiting; the right panel runs 5 with no queue.</li>
+</ol>
+<div class="why"><strong>Why it matters.</strong> Paging does not make each token smaller; it stops memory being reserved but unused, so many more requests fit. vLLM calls this <strong>PagedAttention</strong>.</div>
+</div>
+
+<div class="scene" id="s5-3"><h3><span class="num">5.3</span>Block size, by the numbers<a class="open" href="slm-serving-essentials-animations.html#5.3">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>One block of 16 KV squares, its size worked out, then a field of many small blocks.</p>
+<div class="formula">one block = 16 tokens × 28,672 B = 458,752 B = 448 KiB
+blocks in the pool = 17.52 GB ÷ 458,752 B ≈ 38,190 blocks</div>
+<p>The 17.52 GB pool comes from the <span class="tag">illustrative</span> GPU in 2.3.</p>
+</div>
+</section>
+
+<!-- ================= PART 6 ================= -->
+<section id="p6">
+<h2>6 · Continuous batching: keep every slot busy</h2>
+<p>vLLM's second big idea. Because each step reads all the weights anyway, it should do work for as many requests as possible at once (<strong>batching</strong>). The question is <em>when</em> requests may join and leave.</p>
+
+<div class="scene" id="s6-1"><h3><span class="num">6.1</span>Static batching wastes slots<a class="open" href="slm-serving-essentials-animations.html#6.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A grid of 4 slots (A, B, C, D) over 12 steps. A finishes after 4 steps, B after 7, C after 10, D after 12, but finished slots turn into hatched “idle” cells until D ends. Request E waits outside the whole time.</p>
+<div class="formula">idle = 8 + 5 + 2 = 15 of 48 slot-steps = 31%</div>
+</div>
+
+<div class="scene" id="s6-2"><h3><span class="num">6.2</span>Schedule at every step<a class="open" href="slm-serving-essentials-animations.html#6.2">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The same grid, but each finished slot is refilled on the very next step: E joins at step 5, F at step 8, G at step 11. The idle count is 0 of 48.</p>
+<div class="why"><strong>Why it matters.</strong> Deciding who runs <em>at every step</em>, called <strong>continuous</strong> or iteration-level batching, keeps the GPU full without waiting for the slowest request.</div>
+</div>
+
+<div class="scene" id="s6-3"><h3><span class="num">6.3</span>Static vs continuous: one timeline<a class="open" href="slm-serving-essentials-animations.html#6.3">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>Two lanes of 3 slots each share a 13-step timeline. A dashed cursor moves right. Six requests need A 3, B 8, C 2, D 5, E 4 and F 3 steps, and all are waiting at step 0 (<span class="tag">illustrative</span> toy schedule; prefill ignored). Counters underneath track finished requests, idle slot-steps and total queue wait.</p>
+<table><thead><tr><th>Lane</th><th>All done at step</th><th>Idle slot-steps</th><th>Total queue wait</th></tr></thead>
+<tbody><tr><td>Static</td><td>13</td><td>14</td><td>24 steps</td></tr><tr><td>Continuous</td><td>10</td><td>5</td><td>12 steps</td></tr></tbody></table>
+<p>The continuous lane's 5 idle cells come only at the end, when there is nothing left to run.</p>
+</div>
+
+<div class="scene" id="s6-4"><h3><span class="num">6.4</span>Late arrivals wait in queue<a class="open" href="slm-serving-essentials-animations.html#6.4">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>The same two lanes, but D arrives at step 1, E at step 4 and F at step 6 (arrows in the “arrive” row).</p>
+<ul>
+<li><strong>Static</strong>: all three wait until the first batch ends at step 8: 7 + 4 + 2 = 13 steps of queue wait.</li>
+<li><strong>Continuous</strong>: D starts at step 2, E starts at once, F starts at step 7: 2 steps of queue wait in total.</li>
+</ul>
+<div class="why"><strong>Why it matters.</strong> Queue wait happens before any work on a request starts, so it adds straight to the user's time to first token. Continuous batching mainly helps by cutting that wait and raising total throughput; it does not make one request faster on its own.</div>
+<details><summary>Check yourself: a static batch has answers of 10, 50 and 200 tokens. How many slot-steps are idle?</summary><p>The batch lasts 200 steps: (200 − 10) + (200 − 50) = 340 idle slot-steps.</p></details>
+</div>
+</section>
+
+<!-- ================= PART 7 ================= -->
+<section id="p7">
+<h2>7 · Prefix caching: never compute the same beginning twice</h2>
+<p>Many requests start with the same tokens: a system prompt, few-shot examples or a whole earlier conversation. Their KV entries are identical up to the first different token, so they can be kept and shared.</p>
+<div class="scene" id="s7-1"><h3><span class="num">7.1</span>A radix tree shares prefixes<a class="open" href="slm-serving-essentials-animations.html#7.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A tree grows from a root to the right. Dashed, hatched boxes are “computed”; thick green boxes are “reused”; dotted grey is “evicted”. Totals update at the bottom (token counts <span class="tag">illustrative</span>).</p>
+<table><thead><tr><th>Request</th><th>Reused</th><th>Computed</th></tr></thead><tbody>
+<tr><td>1: system prompt 300 + examples 500 + question 1 (20); answer 1 (60) is stored too</td><td>0</td><td>820</td></tr>
+<tr><td>2: same system prompt and examples, question 2</td><td>800</td><td>15</td></tr>
+<tr><td>3: follow-up in chat 1 (includes answer 1)</td><td>880</td><td>15</td></tr>
+<tr><td>4: same system prompt, other instructions + question 3</td><td>300</td><td>225</td></tr>
+<tr><td><strong>Total of 3,055 prompt tokens</strong></td><td><strong>1,980 (≈ 65%)</strong></td><td><strong>1,075</strong></td></tr></tbody></table>
+<p>When memory runs short, the least recently used leaf (question 2) is <strong>evicted</strong>; shared ancestors stay.</p>
+<p>This tree is how SGLang's RadixAttention organises its cache. vLLM's <strong>automatic prefix caching</strong> reaches a similar result differently: it gives each full 16-token block a hash and reuses blocks whose hashes match <span class="tag">verify</span>.</p>
+<div class="why"><strong>Why it matters.</strong> Reused tokens skip prefill, so time to first token drops. Practical rule: put fixed text (system prompt, tools, documents) first and changing text (user name, time) last, or nothing can match.</div>
+</div>
+</section>
+
+<!-- ================= PART 8 ================= -->
+<section id="p8">
+<h2>8 · Serve and measure with vLLM</h2>
+<p>With the ideas in place, the last part shows the practical side: starting a server, calling it and measuring it.</p>
+
+<div class="scene" id="s8-1"><h3><span class="num">8.1</span>One command to serve<a class="open" href="slm-serving-essentials-animations.html#8.1">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A terminal card with the command, then five start-up stages lighting up in turn, ending with “ready :8000”, and request A arriving.</p>
+<pre><code>vllm serve Qwen/Qwen2.5-1.5B-Instruct \
+    --max-model-len 8192 \
+    --gpu-memory-utilization 0.9</code></pre>
+<ol class="steps">
+<li><strong>Load weights</strong> from the model files.</li>
+<li><strong>Profile memory</strong>: run a test pass to see how much memory activations need.</li>
+<li><strong>Allocate KV blocks</strong> in what is left (2.3, 5.3).</li>
+<li><strong>Capture CUDA graphs</strong>: record GPU work so later steps launch faster.</li>
+<li><strong>Ready</strong> on port 8000.</li>
+</ol>
+<p>Flag values are examples; the stage order and default port are marked <span class="tag">verify</span>. <code>--max-model-len</code> caps how long one conversation may grow, so a smaller value lets more requests fit.</p>
+</div>
+
+<div class="scene" id="s8-2"><h3><span class="num">8.2</span>Call it like OpenAI<a class="open" href="slm-serving-essentials-animations.html#8.2">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A Python code card, request A travelling to the vLLM box on port 8000, and four chips streaming back.</p>
+<pre><code>from openai import OpenAI
+c = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+c.chat.completions.create(
+    model="Qwen/Qwen2.5-1.5B-Instruct",
+    messages=[{"role": "user", "content": "Explain KV cache in one sentence"}],
+    stream=True)</code></pre>
+<p>Only <code>base_url</code> changes compared with calling OpenAI. <code>stream=True</code> returns tokens as they are made (4.1).</p>
+</div>
+
+<div class="scene" id="s8-3"><h3><span class="num">8.3</span>Measure TTFT and TPOT<a class="open" href="slm-serving-essentials-animations.html#8.3">Open animation</a></h3>
+<p class="lbl">What you see</p>
+<p>A time line with marks: t0 when the request is sent, t1 when the first token arrives, and later marks up to tn, the last token. Brackets label TTFT, TPOT and E2E; formulas and a <code>/metrics</code> card follow.</p>
+<table><thead><tr><th>Metric</th><th>Formula</th><th>Mostly driven by</th></tr></thead><tbody>
+<tr><td>TTFT, time to first token</td><td>t1 − t0</td><td>Queue wait (6.4) + prefill (1.5); prefix caching (7.1) cuts it</td></tr>
+<tr><td>TPOT, time per output token</td><td>(tn − t1) / (n − 1)</td><td>Decode speed and batch size (Part 6)</td></tr>
+<tr><td>E2E, end-to-end latency</td><td>tn − t0</td><td>Both of the above, plus answer length</td></tr></tbody></table>
+<p>vLLM publishes these as Prometheus histograms on <code>/metrics</code>, for example <code>vllm:time_to_first_token_seconds</code> <span class="tag">verify</span>.</p>
+<div class="why"><strong>Why it matters.</strong> Every idea on this page moves one of these numbers. Measure them under realistic load, with many requests at once, never one at a time.</div>
+</div>
+</section>
+
+<!-- ================= TOGETHER ================= -->
+<section id="together">
+<h2>Putting it all together</h2>
+<p>Follow request A through a busy vLLM server, with every idea in place:</p>
+<ol>
+<li>A arrives as an OpenAI-style HTTP request (8.2). The API server applies the chat template and tokenizes it (1.1, 4.1).</li>
+<li>The engine core checks the prefix cache. The system prompt is already cached, so only A's own words need prefill (7.1).</li>
+<li>A joins the running batch at the next step, with no wait for others to finish (6.2 to 6.4).</li>
+<li>Its KV is written into 16-token blocks taken from the free pool as needed (5.1, 5.2), possibly at 8 bits (3.2).</li>
+<li>Each step, the GPU reads the weights once and produces one token for every running request (1.3 to 1.5). The KV cache avoids recomputing old tokens (2.2).</li>
+<li>Tokens stream back as they are made. When A emits <code>&lt;|im_end|&gt;</code>, its blocks return to the pool, and its prefix stays cached for the next user (5.2, 7.1).</li>
+<li>You watch TTFT and TPOT on <code>/metrics</code> and tune flags such as <code>--max-model-len</code> and <code>--gpu-memory-utilization</code> (8.1, 8.3).</li>
+</ol>
+</section>
+
+<!-- ================= CHEAT SHEET ================= -->
+<section id="cheat">
+<h2>Numbers cheat sheet</h2>
+<table><thead><tr><th>Quantity</th><th>Formula</th><th>Value</th><th>Scene</th></tr></thead><tbody>
+<tr><td>Hidden size</td><td>12 × 128</td><td>1536</td><td>1.2</td></tr>
+<tr><td>KV per token, 16-bit</td><td>2 × 28 × 2 × 128 × 2</td><td>28,672 B (28 KiB)</td><td>1.5</td></tr>
+<tr><td>KV per token, 8-bit</td><td>2 × 28 × 2 × 128 × 1</td><td>14,336 B</td><td>3.2</td></tr>
+<tr><td>Work without / with cache (6 + 5 steps)</td><td>6+7+…+11 vs 6+1×5</td><td>51 vs 11</td><td>2.1, 2.2</td></tr>
+<tr><td>Weights, 16 / 8 / 4-bit</td><td>1.54 B × 2 / 1 / 0.5</td><td>3.08 / 1.54 / 0.77 GB</td><td>3.1</td></tr>
+<tr><td>KV pool <span class="tag">illustrative</span></td><td>21.6 − 3.08 − 1.0</td><td>17.52 GB</td><td>2.3</td></tr>
+<tr><td>KV tokens in pool, 16 / 8-bit KV</td><td>17.52 GB ÷ bytes per token</td><td>≈ 611k / 1,222k</td><td>2.3, 3.2</td></tr>
+<tr><td>Block size</td><td>16 × 28,672 B</td><td>458,752 B (448 KiB)</td><td>5.3</td></tr>
+<tr><td>Blocks in pool <span class="tag">illustrative</span></td><td>17.52 GB ÷ 458,752 B</td><td>≈ 38,190</td><td>5.3</td></tr>
+<tr><td>Static batching idle</td><td>(8 + 5 + 2) / 48</td><td>31%</td><td>6.1</td></tr>
+<tr><td>Prefix reuse</td><td>1,980 / 3,055</td><td>≈ 65%</td><td>7.1</td></tr>
+</tbody></table>
+</section>
+
+<!-- ================= GLOSSARY ================= -->
+<section id="glossary">
+<h2>Glossary</h2>
+<table><thead><tr><th>Term</th><th>Meaning</th><th>Scene</th></tr></thead><tbody>
+<tr><td>Token</td><td>A piece of text (word, part of a word, or symbol) that the model reads and writes</td><td>1.1</td></tr>
+<tr><td>Chat template</td><td>Role markers wrapped around messages before tokenizing</td><td>1.1</td></tr>
+<tr><td>Embedding</td><td>Table row that turns a token id into a vector</td><td>1.2</td></tr>
+<tr><td>Layer</td><td>One repeated block of attention + MLP; this model has 28</td><td>1.3</td></tr>
+<tr><td>Grouped-query attention</td><td>Several query heads share one key/value head, shrinking the KV cache</td><td>1.3</td></tr>
+<tr><td>Logit / softmax</td><td>Raw score per token / the step that turns scores into probabilities</td><td>1.4</td></tr>
+<tr><td>Prefill / decode</td><td>First pass over the whole prompt / later passes, one new token each</td><td>1.5</td></tr>
+<tr><td>KV cache</td><td>Stored keys and values of past tokens, reused at every step</td><td>2.2</td></tr>
+<tr><td>Quantization</td><td>Storing numbers with fewer bits</td><td>3.1</td></tr>
+<tr><td>Inference engine</td><td>Software that serves a model efficiently to many users behind an API</td><td>C, 4.1</td></tr>
+<tr><td>Block / block table</td><td>Fixed chunk of KV memory (16 tokens) / per-request list of its blocks</td><td>5.1, 5.2</td></tr>
+<tr><td>PagedAttention</td><td>vLLM's paged, block-based KV memory</td><td>5.2</td></tr>
+<tr><td>Continuous batching</td><td>Choosing which requests run at every step</td><td>6.2</td></tr>
+<tr><td>Queue wait</td><td>Time a request waits for a slot before any work starts</td><td>6.4</td></tr>
+<tr><td>Prefix caching</td><td>Reusing KV for identical prompt beginnings across requests</td><td>7.1</td></tr>
+<tr><td>TTFT / TPOT</td><td>Time to first token / time per output token after the first</td><td>8.3</td></tr>
+</tbody></table>
+</section>
+
+<!-- ================= VERIFY ================= -->
+<section id="verify">
+<h2>Check before you teach</h2>
+<p>These items are marked <span class="tag">verify</span> because they change between releases. Confirm them for the versions you install.</p>
+<ul>
+<li>Qwen2.5-1.5B-Instruct parameter count ≈ 1.54 billion, and its default system prompt (1.1, 2.3, 3.1).</li>
+<li>vLLM flag names and defaults: <code>--gpu-memory-utilization</code>, <code>--max-model-len</code>, <code>--kv-cache-dtype fp8</code> (2.3, 3.2, 8.1).</li>
+<li>Default block size of 16 and how vLLM's prefix caching identifies blocks (5.1, 7.1).</li>
+<li>4-bit weight size including scales and overhead (3.3).</li>
+<li>Start-up stage order, default port 8000 and metric names on <code>/metrics</code> (8.1, 8.3).</li>
+</ul>
+</section>
+
+<footer><p>Companion to <code>slm-serving-essentials-animations.html</code> (23 animations, scenes 1.1 to 8.3). Works offline. Numbers come from formulas on this page, or are marked illustrative or verify.</p></footer>
+</main>
+</div>
+</body>
+</html>

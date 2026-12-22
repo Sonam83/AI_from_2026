@@ -1,0 +1,1613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serving an SLM with vLLM · 23 animations</title>
+<!--
+  MERGE GUIDE (for later acts)
+  - Everything up to and including <script id="vllm-deck-framework"> is the shared framework.
+    Keep exactly one copy of it in a merged file.
+  - Each act lives in its own <script data-act="N"> block that only calls VLLMDeck.register(...).
+    Paste the act blocks one after another, then keep the single VLLMDeck.start() call last.
+  - Scenes are sorted by (act, num), so the order of the blocks does not matter.
+-->
+<style>
+:root{
+  --bg:#f6f5f1; --paper:#ffffff; --ink:#1d2430; --muted:#5f6673; --line:#b9bec8;
+  --acc:#0b7a62; --accSoft:#d3ece4; --frame:#e9e7e1;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--frame);color:var(--ink);font-family:var(--sans);overflow:hidden}
+#stage{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform-origin:center center;
+  transform:translate(-50%,-50%);background:var(--bg);box-shadow:0 2px 28px rgba(0,0,0,.10);
+  display:flex;flex-direction:column;overflow:hidden}
+#topbar{height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;
+  font-size:20px;color:var(--muted)}
+#topbar .deck{font-weight:600;letter-spacing:.02em}
+#counter{font-family:var(--mono)}
+#scenes{position:relative;height:616px;flex:none}
+.scene{position:absolute;inset:0;display:none}
+.scene.active{display:block}
+.scene-title{margin:0;height:56px;display:flex;align-items:center;gap:14px;padding:0 28px;font-size:34px;font-weight:650;letter-spacing:-.01em}
+.scene-title .num{font-family:var(--mono);font-size:20px;font-weight:600;color:var(--acc);border:2px solid var(--acc);border-radius:8px;padding:1px 8px}
+svg.anim{display:block;width:1280px;height:560px;pointer-events:none}
+#controls{height:60px;flex:none;display:flex;align-items:center;gap:8px;padding:0 18px;border-top:1px solid #dcdad3;background:var(--bg)}
+#controls button,#index button{font:inherit;font-size:20px;height:44px;min-width:44px;padding:0 14px;border:2px solid var(--line);
+  background:var(--paper);color:var(--ink);border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+#controls button:hover,#index button:hover{border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#controls button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+#controls button:disabled{opacity:.4;cursor:default}
+#controls svg{width:18px;height:18px;flex:none}
+.speed{display:flex;gap:4px}
+.speed button{padding:0 10px!important;font-family:var(--mono)!important}
+.sep{width:1px;height:32px;background:#dcdad3;margin:0 4px}
+.spacer{flex:1}
+#stepdots{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:20px;color:var(--muted);margin-left:8px}
+#stepdots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--ink);display:inline-block;background:transparent}
+#stepdots i.done{background:var(--ink)}
+#stepdots i.cur{border-style:dashed;border-color:var(--acc)}
+#stepdots span{margin-left:6px}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+#index{position:absolute;inset:0;background:rgba(29,36,48,.45);display:flex;align-items:center;justify-content:center;z-index:10}
+#index[hidden]{display:none}
+#index .panel{background:var(--paper);border-radius:18px;padding:22px 26px;width:760px;max-height:620px;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+#index h2{margin:0 0 10px;font-size:26px}
+#index h3{margin:14px 0 6px;font-size:20px;color:var(--muted);font-weight:600}
+#index ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#index li button{width:100%;justify-content:flex-start;border-color:transparent;background:var(--bg)}
+#index li button[aria-current="true"]{border-color:var(--acc)}
+#index li button .n{font-family:var(--mono);color:var(--acc);min-width:52px}
+#index .close{margin-top:16px}
+@page{size:landscape;margin:10mm}
+@media print{
+  html,body{overflow:visible;height:auto;background:#fff}
+  #stage{position:static;transform:none!important;width:auto;height:auto;box-shadow:none;background:#fff;display:block;overflow:visible}
+  #topbar,#controls,#index,#live{display:none!important}
+  #scenes{height:auto}
+  .scene{display:block!important;position:relative;inset:auto;break-after:page;page-break-after:always;break-inside:avoid;page-break-inside:avoid}
+  .scene:last-child{break-after:auto;page-break-after:auto}
+  svg.anim{width:100%;height:auto}
+}
+</style>
+</head>
+<body>
+<div id="stage">
+  <header id="topbar"><span class="deck">SLM serving essentials</span><span id="counter"></span></header>
+  <main id="scenes" aria-roledescription="carousel" aria-label="Animated scenes"></main>
+  <nav id="controls" aria-label="Deck controls">
+    <button id="b-prev" aria-label="Previous scene"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 3 6 10l7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Prev</button>
+    <div class="sep" aria-hidden="true"></div>
+    <button id="b-reset" aria-label="Reset animation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M4 3v4h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Reset</button>
+    <button id="b-play" aria-label="Play animation"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="i-play" d="M6 3.5v13l11-6.5z" fill="currentColor"/></svg><span id="t-play">Play</span></button>
+    <button id="b-step" aria-label="Play next step"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12l9-6z" fill="currentColor"/><rect x="14" y="4" width="2.6" height="12" fill="currentColor"/></svg>Step</button>
+    <div class="speed" role="group" aria-label="Playback speed">
+      <button data-speed="0.5" aria-pressed="false" aria-label="Speed 0.5 times">0.5×</button>
+      <button data-speed="1" aria-pressed="true" aria-label="Speed 1 times">1×</button>
+      <button data-speed="2" aria-pressed="false" aria-label="Speed 2 times">2×</button>
+    </div>
+    <div id="stepdots" aria-hidden="true"></div>
+    <div class="spacer"></div>
+    <button id="b-index" aria-label="Open scene index (key I)" aria-haspopup="dialog"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="5" height="5" fill="currentColor"/><rect x="12" y="3" width="5" height="5" fill="currentColor"/><rect x="3" y="12" width="5" height="5" fill="currentColor"/><rect x="12" y="12" width="5" height="5" fill="currentColor"/></svg>Index</button>
+    <button id="b-next" aria-label="Next scene">Next<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </nav>
+  <div id="index" hidden role="dialog" aria-modal="true" aria-labelledby="index-h">
+    <div class="panel"><h2 id="index-h">Scenes</h2><div id="index-list"></div>
+      <button class="close" id="index-close" aria-label="Close scene index">Close</button></div>
+  </div>
+</div>
+<div id="live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+<script>window.PARTS={1:'How an SLM writes text',2:'The KV cache and GPU memory',3:'Shrinking memory with quantization',4:'Inside a vLLM server',5:'PagedAttention',6:'Continuous batching',7:'Prefix caching',8:'Serve and measure with vLLM'};</script>
+<script id="vllm-deck-framework">
+(function(){
+'use strict';
+if (window.VLLMDeck) return;
+
+/* ---------- drawing kit ---------- */
+const NS='http://www.w3.org/2000/svg';
+const C={bg:'#f6f5f1',paper:'#ffffff',ink:'#1d2430',muted:'#5f6673',line:'#b9bec8',faint:'#e4e6ea',
+  acc:'#0b7a62',accSoft:'#d3ece4',bar:'#3b4352',white:'#ffffff'};
+const SANS='system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
+const MONO='ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace';
+const clamp=(x,a=0,b=1)=>x<a?a:x>b?b:x;
+const lerp=(a,b,p)=>a+(b-a)*p;
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const prog=(t,a,b,linear)=>{const x=clamp((t-a)/(b-a));return linear?x:ease(x);};
+function S(tag,a,p){const e=document.createElementNS(NS,tag);if(a)for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+function Tx(p,x,y,str,a){const e=S('text',Object.assign({x,y,'font-size':22,'font-family':SANS,'text-anchor':'middle','dominant-baseline':'central',fill:C.ink},a||{}),p);e.textContent=str;return e;}
+const mw=(s,fs)=>[...s].length*fs*0.6;
+function fade(e,o){e.setAttribute('opacity',o.toFixed(3));e.style.visibility=o<=0.002?'hidden':'';}
+function place(g,x,y,s,o){if(s==null)s=1;if(o==null)o=1;
+  g.setAttribute('transform','translate('+x.toFixed(1)+' '+y.toFixed(1)+')'+(s!==1?' scale('+Math.max(s,0.001).toFixed(3)+')':''));fade(g,o);}
+/* token = rounded chip */
+function chip(p,label,o){o=o||{};const fs=o.fs||22,h=o.h||44,w=o.w||Math.max(h,mw(label,fs)+28);const g=S('g',{},p);
+  const r=S('rect',{x:-w/2,y:-h/2,width:w,height:h,rx:h/2,fill:o.fill||C.paper,stroke:o.stroke||C.ink,'stroke-width':o.sw||2},g);
+  if(o.dash)r.setAttribute('stroke-dasharray',o.dash);
+  const t=Tx(g,0,1,label,{'font-family':MONO,'font-size':fs,fill:o.color||C.ink});g.w=w;g.h=h;g.r=r;g.t=t;return g;}
+/* small id badge (rounded rectangle, not a chip) */
+function badge(p,label){const fs=20,w=mw(label,fs)+18,h=30;const g=S('g',{},p);
+  S('rect',{x:-w/2,y:-h/2,width:w,height:h,rx:6,fill:C.faint,stroke:C.muted,'stroke-width':1},g);
+  Tx(g,0,1,label,{'font-family':MONO,'font-size':fs});g.w=w;return g;}
+/* request = filled dot with a letter */
+function reqDot(p,letter){const g=S('g',{},p);S('circle',{r:22,fill:C.acc,stroke:C.ink,'stroke-width':2},g);
+  Tx(g,0,1,letter,{fill:C.white,'font-weight':700,'font-size':24});return g;}
+/* accuracy tag: dashed pill, italic */
+function tagPill(p,x,y,word){const fs=20,w=[...word].length*fs*0.52+28,h=32;const g=S('g',{transform:'translate('+x+' '+y+')'},p);
+  S('rect',{x:-w/2,y:-h/2,width:w,height:h,rx:h/2,fill:C.paper,stroke:C.muted,'stroke-width':1.5,'stroke-dasharray':'5 4'},g);
+  Tx(g,0,1,word,{'font-size':fs,'font-style':'italic',fill:C.muted});g.tx=x;g.ty=y;return g;}
+function defs(svg){let d=svg.querySelector('defs');if(!d)d=S('defs',{},svg);return d;}
+function hatch(svg,id,stroke,bg,gap){gap=gap||8;const pt=S('pattern',{id,patternUnits:'userSpaceOnUse',width:gap,height:gap,patternTransform:'rotate(45)'},defs(svg));
+  S('rect',{width:gap,height:gap,fill:bg||C.paper},pt);S('line',{x1:0,y1:0,x2:0,y2:gap,stroke,'stroke-width':gap*0.35},pt);return 'url(#'+id+')';}
+function box(p,x,y,w,h,o){o=o||{};const r=S('rect',{x,y,width:w,height:h,rx:o.rx==null?16:o.rx,fill:o.fill||C.paper,stroke:o.stroke||C.ink,'stroke-width':o.sw||2},p);
+  if(o.dash)r.setAttribute('stroke-dasharray',o.dash);return r;}
+function arrow(p,x1,y1,x2,y2,o){o=o||{};const g=S('g',{},p),hs=o.head||14;
+  const ln=S('line',{x1,y1,x2,y2,stroke:o.color||C.ink,'stroke-width':o.w||3,'stroke-linecap':'round'},g);
+  if(o.dash)ln.setAttribute('stroke-dasharray',o.dash);
+  const hd=S('polygon',{points:'0,0',fill:o.color||C.ink},g);
+  const L=Math.hypot(x2-x1,y2-y1),ux=(x2-x1)/L,uy=(y2-y1)/L;
+  function set(pp,color){pp=clamp(pp);const ex=x1+(x2-x1)*pp,ey=y1+(y2-y1)*pp;g.style.visibility=pp*L>hs?'':'hidden';
+    ln.setAttribute('x2',(ex-ux*hs*0.8).toFixed(1));ln.setAttribute('y2',(ey-uy*hs*0.8).toFixed(1));
+    const px=-uy,py=ux,bx=ex-ux*hs,by=ey-uy*hs,k=hs*0.55;
+    hd.setAttribute('points',[ex,ey,bx+px*k,by+py*k,bx-px*k,by-py*k].map(v=>v.toFixed(1)).join(' '));
+    if(color){ln.setAttribute('stroke',color);hd.setAttribute('fill',color);}}
+  set(o.p==null?1:o.p);return {g,set};}
+/* vector = narrow segmented bar */
+function vec(p,w,h,o){o=o||{};const g=S('g',{},p);
+  const r=S('rect',{x:-w/2,y:-h/2,width:w,height:h,rx:4,fill:o.fill||C.paper,stroke:C.ink,'stroke-width':2},g);
+  const n=o.seg||4;for(let i=1;i<n;i++)S('line',{x1:-w/2,x2:w/2,y1:-h/2+h*i/n,y2:-h/2+h*i/n,stroke:C.ink,'stroke-width':1.2},g);g.r=r;return g;}
+function row(ws,x0,gap){const c=[];let x=x0;ws.forEach(w=>{c.push(x+w/2);x+=w+gap;});c.end=x-gap;return c;}
+function along(pts,s){const seg=[];let L=0;for(let i=1;i<pts.length;i++){const l=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(l);L+=l;}
+  let d=clamp(s)*L;for(let i=0;i<seg.length;i++){if(d<=seg[i]||i===seg.length-1){const q=seg[i]?Math.min(1,d/seg[i]):1;
+    return {x:lerp(pts[i][0],pts[i+1][0],q),y:lerp(pts[i][1],pts[i+1][1],q)};}d-=seg[i];}return {x:pts[0][0],y:pts[0][1]};}
+
+/* scene-building helpers (added in act 4) */
+function anim(){const L=[];
+  const f=(el,a,b,o)=>{L.push({k:'f',el,a,b,o:o||{}});return el;};
+  f.tw=(el,attr,v0,v1,a,b)=>{L.push({k:'t',el,attr,v0,v1,a,b});return el;};
+  f.mv=(g,pts,a,b,o)=>{L.push({k:'m',el:g,pts,a,b,o:o||{}});return g;};
+  f.dr=(el,a,b)=>{L.push({k:'d',el,a,b});return el;};
+  f.fn=fn=>{L.push({k:'x',fn});};
+  f.run=t=>{for(const it of L){
+    if(it.k==='f'){const p=prog(t,it.a,it.b);let o=p;if(it.o.out)o*=1-prog(t,it.o.out[0],it.o.out[1]);
+      if(it.o.dx||it.o.dy)it.el.setAttribute('transform','translate('+((it.o.dx||0)*(1-p)).toFixed(1)+' '+((it.o.dy||0)*(1-p)).toFixed(1)+')');
+      fade(it.el,it.o.min!=null?Math.max(it.o.min,o):o);}
+    else if(it.k==='t'){it.el.setAttribute(it.attr,lerp(it.v0,it.v1,prog(t,it.a,it.b)).toFixed(2));}
+    else if(it.k==='m'){const p=prog(t,it.a,it.b),q=along(it.pts,p);const s=it.o.s1!=null?lerp(it.o.s||1,it.o.s1,p):(it.o.s||1);
+      place(it.el,q.x,q.y,s,(it.o.hide&&t<it.a)?0:(it.o.out?1-prog(t,it.o.out[0],it.o.out[1]):1));}
+    else if(it.k==='d'){const p=prog(t,it.a,it.b);it.el.setAttribute('stroke-dashoffset',(1-p).toFixed(3));it.el.style.visibility=p<=0.001?'hidden':'';}
+    else it.fn(t);}};
+  return f;}
+function kvSq(p,s,fill){const g=S('g',{},p);g.r=S('rect',{x:-s/2,y:-s/2,width:s,height:s,rx:3,fill,stroke:C.ink,'stroke-width':2},g);return g;}
+function Mx(p,x,y,str,a){return Tx(p,x,y,str,Object.assign({'font-family':MONO,'font-size':22},a||{}));}
+function curve(p,x1,y1,x2,y2,o){o=o||{};const dx=(x2-x1)*0.5,dy=o.vertical?(y2-y1)*0.5:0;
+  return S('path',{d:'M'+x1+' '+y1+' C'+(x1+(o.vertical?0:dx))+' '+(y1+dy)+' '+(x2-(o.vertical?0:dx))+' '+(y2-dy)+' '+x2+' '+y2,fill:'none',stroke:o.color||C.acc,'stroke-width':o.w||2.5,pathLength:1,'stroke-dasharray':'1 1','stroke-dashoffset':1},p);}
+function hatch2(svg,id,stroke,bg,gap){gap=gap||8;const pt=S('pattern',{id,patternUnits:'userSpaceOnUse',width:gap,height:gap,patternTransform:'rotate(-45)'},defs(svg));
+  S('rect',{width:gap,height:gap,fill:bg||C.paper},pt);S('line',{x1:0,y1:0,x2:0,y2:gap,stroke,'stroke-width':gap*0.35},pt);return 'url(#'+id+')';}
+function dots(svg,id,stroke,bg){const pt=S('pattern',{id,patternUnits:'userSpaceOnUse',width:8,height:8},defs(svg));
+  S('rect',{width:8,height:8,fill:bg||C.paper},pt);S('circle',{cx:4,cy:4,r:1.6,fill:stroke},pt);return 'url(#'+id+')';}
+function card(p,x,y,w,lines,o){o=o||{};const g=S('g',{},p);const h=o.h||(lines.length*34+24);
+  box(g,x,y,w,h,{rx:12,stroke:o.stroke||C.ink,fill:o.fill||C.paper});
+  g.lines=lines.map((l,i)=>Mx(g,x+18,y+29+i*34,l,{'text-anchor':'start','font-size':o.fs||20,'font-weight':(o.bold&&i===0)?700:400}));return g;}
+function bracket(p,x1,x2,y,label,o){o=o||{};const g=S('g',{},p),d=o.down?-10:10;
+  S('path',{d:'M'+x1+' '+(y+d)+' V'+y+' H'+x2+' V'+(y+d),fill:'none',stroke:o.color||C.ink,'stroke-width':2},g);
+  if(label)Mx(g,(x1+x2)/2,y-(o.down?-22:18),label,{'font-size':20,'font-weight':700,fill:o.color||C.ink});return g;}
+const kit={NS,C,SANS,MONO,clamp,lerp,ease,prog,S,Tx,mw,fade,place,chip,badge,reqDot,tagPill,hatch,box,arrow,vec,row,along,anim,kvSq,Mx,curve,hatch2,dots,card,bracket,defs};
+
+/* ---------- engine ---------- */
+const scenes=[];let cur=0,playing=false,speed=1,last=0,raf=0,stopAt=null,started=false;
+const mq=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
+let reduced=mq.matches;
+const $=id=>document.getElementById(id);
+function register(def){scenes.push(def);if(started)console.warn('register() after start() is ignored');}
+const initial=s=>reduced?s.total:0;
+function announce(msg){const l=$('live');l.textContent='';setTimeout(()=>{l.textContent=msg;},30);}
+function stepOf(s){let n=0;for(const b of s.bounds)if(b<=s.t+1)n++;return n;}
+function render(){const s=scenes[cur];s.update(s.t);
+  const n=stepOf(s),dots=$('stepdots');let h='';
+  s.bounds.forEach((b,i)=>{h+='<i class="'+(i<n?'done':(i===n&&playing?'cur':''))+'"></i>';});
+  dots.innerHTML=h+'<span>'+n+'/'+s.bounds.length+'</span>';}
+function setPlayUI(){$('t-play').textContent=playing?'Pause':'Play';$('b-play').setAttribute('aria-label',playing?'Pause animation':'Play animation');
+  $('i-play').setAttribute('d',playing?'M5 3.5h3.6v13H5zM11.4 3.5H15v13h-3.6z':'M6 3.5v13l11-6.5z');}
+function tick(now){if(!playing){raf=0;return;}const dt=Math.max(0,Math.min(64,now-last));last=now;const s=scenes[cur];
+  s.t=Math.min(s.total,s.t+dt*speed);
+  if(stopAt!=null&&s.t>=stopAt){s.t=stopAt;pause(true);const n=stepOf(s);announce('Step '+n+' of '+s.bounds.length);}
+  else if(s.t>=s.total){pause(true);announce('End of animation');}
+  render();if(playing)raf=requestAnimationFrame(tick);}
+function run(){playing=true;last=performance.now();setPlayUI();if(!raf)raf=requestAnimationFrame(tick);render();}
+function play(){const s=scenes[cur];stopAt=null;
+  if(reduced){s.t=s.total;render();announce('Final frame');return;}
+  if(s.t>=s.total-1)s.t=0;run();}
+function pause(quiet){playing=false;stopAt=null;if(raf){cancelAnimationFrame(raf);raf=0;}setPlayUI();if(!quiet)render();}
+function toggle(){playing?pause():play();}
+function step(){const s=scenes[cur];
+  if(reduced){pause(true);let nb=s.bounds.find(b=>b>s.t+1);if(nb==null)nb=s.bounds[0];s.t=nb;render();announce('Step '+stepOf(s)+' of '+s.bounds.length);return;}
+  if(playing)pause(true);
+  if(s.t>=s.total-1)s.t=0;stopAt=s.bounds.find(b=>b>s.t+1);run();}
+function reset(){pause(true);const s=scenes[cur];s.t=0;render();announce('Reset');}
+function go(i,focusTitle){if(i<0||i>=scenes.length)return;pause(true);
+  const old=scenes[cur];old.t=initial(old);old.update(old.t);old.el.classList.remove('active');old.el.setAttribute('aria-hidden','true');
+  cur=i;const s=scenes[cur];s.t=initial(s);s.el.classList.add('active');s.el.removeAttribute('aria-hidden');render();
+  $('counter').textContent=s.act+'.'+s.num+'  ·  '+(cur+1)+' / '+scenes.length;
+  $('b-prev').disabled=cur===0;$('b-next').disabled=cur===scenes.length-1;
+  try{history.replaceState(null,'','#'+s.act+'.'+s.num);}catch(e){}
+  announce('Scene '+(cur+1)+' of '+scenes.length+': '+s.title);}
+function setSpeed(v){speed=v;document.querySelectorAll('.speed button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.speed===v)));}
+/* index overlay */
+let lastFocus=null;
+function openIndex(){const ov=$('index');lastFocus=document.activeElement;pause();
+  ov.querySelectorAll('li button').forEach(b=>b.setAttribute('aria-current',String(+b.dataset.i===cur)));
+  ov.hidden=false;const c=ov.querySelector('li button[aria-current="true"]')||ov.querySelector('button');c.focus();}
+function closeIndex(){$('index').hidden=true;if(lastFocus&&lastFocus.focus)lastFocus.focus();}
+function buildIndex(){const host=$('index-list');let html='',act=null;
+  scenes.forEach((s,i)=>{if(s.act!==act){if(act!==null)html+='</ol>';act=s.act;html+='<h3>Part '+act+(window.PARTS&&PARTS[act]?' · '+PARTS[act]:'')+'</h3><ol>';}
+    html+='<li><button data-i="'+i+'" aria-label="Go to scene '+s.act+'.'+s.num+': '+s.title+'"><span class="n">'+s.act+'.'+s.num+'</span>'+s.title+'</button></li>';});
+  host.innerHTML=html+'</ol>';
+  host.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b){closeIndex();go(+b.dataset.i);}});}
+function fit(){const sc=Math.min(innerWidth/1280,innerHeight/720);$('stage').style.transform='translate(-50%,-50%) scale('+sc+')';}
+function start(){started=true;scenes.sort((a,b)=>(a.ord!=null&&b.ord!=null)?a.ord-b.ord:(a.act-b.act||a.num-b.num));
+  const host=$('scenes');
+  scenes.forEach(s=>{s.total=s.steps.reduce((a,b)=>a+b,0);s.bounds=[];let acc=0;s.steps.forEach(d=>{acc+=d;s.bounds.push(acc);});
+    const sec=document.createElement('section');sec.className='scene';sec.setAttribute('aria-roledescription','slide');
+    sec.setAttribute('aria-label',s.act+'.'+s.num+' '+s.title);sec.setAttribute('aria-hidden','true');
+    const h=document.createElement('h2');h.className='scene-title';h.innerHTML='<span class="num">'+s.act+'.'+s.num+'</span>';h.appendChild(document.createTextNode(s.title));
+    const svg=S('svg',{viewBox:'0 0 1280 560',class:'anim',role:'img','aria-labelledby':s.id+'-t '+s.id+'-d',preserveAspectRatio:'xMidYMid meet'});
+    S('title',{id:s.id+'-t'},svg).textContent=s.title;S('desc',{id:s.id+'-d'},svg).textContent=s.desc;
+    sec.append(h,svg);host.appendChild(sec);s.el=sec;s.svg=svg;s.update=s.build(svg,kit);s.t=0;s.update(0);});
+  buildIndex();
+  $('b-prev').onclick=()=>go(cur-1);$('b-next').onclick=()=>go(cur+1);
+  $('b-play').onclick=toggle;$('b-step').onclick=step;$('b-reset').onclick=reset;$('b-index').onclick=openIndex;$('index-close').onclick=closeIndex;
+  $('index').addEventListener('click',e=>{if(e.target.id==='index')closeIndex();});
+  document.querySelectorAll('.speed button').forEach(b=>b.onclick=()=>setSpeed(+b.dataset.speed));
+  document.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const ov=$('index');
+    if(!ov.hidden){if(e.key==='Escape'||e.key==='i'||e.key==='I'){e.preventDefault();closeIndex();}
+      else if(e.key==='Tab'){const f=[...ov.querySelectorAll('button')];const a=f.indexOf(document.activeElement);
+        if(e.shiftKey&&a<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&a===f.length-1){e.preventDefault();f[0].focus();}}
+      return;}
+    switch(e.key){
+      case 'ArrowRight':case 'PageDown':e.preventDefault();go(cur+1);break;
+      case 'ArrowLeft':case 'PageUp':e.preventDefault();go(cur-1);break;
+      case 'Home':e.preventDefault();go(0);break;
+      case 'End':e.preventDefault();go(scenes.length-1);break;
+      case ' ':case 'Spacebar':e.preventDefault();if(!e.repeat)toggle();break;
+      case 'i':case 'I':e.preventDefault();openIndex();break;
+      case 's':case 'S':step();break;
+      case 'r':case 'R':reset();break;}});
+  document.addEventListener('keyup',e=>{if(e.key===' '&&e.target.tagName==='BUTTON'&&$('index').hidden)e.preventDefault();});
+  const onMq=e=>{reduced=e.matches;pause(true);const s=scenes[cur];s.t=initial(s);render();};
+  if(mq.addEventListener)mq.addEventListener('change',onMq);else if(mq.addListener)mq.addListener(onMq);
+  /* print: every scene at its final frame */
+  const toFinal=()=>{pause(true);scenes.forEach(s=>s.update(s.total));};
+  const restore=()=>{scenes.forEach((s,i)=>s.update(i===cur?s.t:initial(s)));};
+  window.addEventListener('beforeprint',toFinal);window.addEventListener('afterprint',restore);
+  if(window.matchMedia){const pm=matchMedia('print');const f=e=>e.matches?toFinal():restore();if(pm.addEventListener)pm.addEventListener('change',f);else if(pm.addListener)pm.addListener(f);}
+  window.addEventListener('resize',fit);fit();
+  let startIdx=0;const m=location.hash.match(/^#(\d+)\.(\d+)$/);
+  if(m){const k=scenes.findIndex(s=>s.act===+m[1]&&s.num===+m[2]);if(k>=0)startIdx=k;}
+  cur=startIdx;scenes.forEach((s,i)=>{if(i!==startIdx){s.t=initial(s);s.update(s.t);}});
+  go(startIdx);}
+window.VLLMDeck={register,start,kit};
+})();
+</script>
+
+<script>
+/* keep only the selected scenes, renumbered in teaching order */
+(function(D){const map={"1.1": "1.1", "1.2": "1.2", "1.3": "1.3", "1.4": "1.4", "1.5": "1.5", "2.2": "2.1", "2.3": "2.2", "2.6": "2.3", "9.1": "3.1", "9.2": "3.2", "9.5": "3.3", "3.1": "4.1", "4.1": "5.1", "4.7": "5.2", "4.6": "5.3", "5.1": "6.1", "5.2": "6.2", "5.7": "6.3", "5.8": "6.4", "6.6": "7.1", "11.1": "8.1", "11.2": "8.2", "11.3": "8.3"},order=["1.1", "1.2", "1.3", "1.4", "1.5", "2.2", "2.3", "2.6", "9.1", "9.2", "9.5", "3.1", "4.1", "4.7", "4.6", "5.1", "5.2", "5.7", "5.8", "6.6", "11.1", "11.2", "11.3"];const reg=D.register;D.register=d=>{const o=d.act+'.'+d.num,k=order.indexOf(o);if(k<0)return;const nn=map[o].split('.');d.ord=k;d.act=+nn[0];d.num=+nn[1];if(d.desc)d.desc=d.desc.replace(/scene 2\.6/g,'scene 2.3').replace(/scene 1\.4/g,'scene 1.4');reg(d);};})(window.VLLMDeck);
+</script>
+<script data-act="1">
+/* ============ ACT 1 · Tokenization to next token ============ */
+(function(D){
+'use strict';
+const U='␣'; // visible space for token chips
+
+/* 1.1 */
+D.register({act:1,num:1,id:'a1s2',title:'Text becomes tokens',
+desc:'The sentence "Explain KV cache in one sentence" is cut into six token chips: Explain, KV, cache, in, one, sentence (split illustrative). The chat template then wraps them: a system turn, a user turn between <|im_start|>user and <|im_end|>, and an open <|im_start|>assistant turn with a cursor waiting for the reply. Finally each user token gets an integer id, an index into a vocabulary of size V (ids illustrative).',
+steps:[3000,3500,3500],
+build(svg,K){const {C,S,Tx,chip,badge,place,fade,tagPill,prog,lerp,row,clamp,MONO}=K;
+  const SENT='Explain KV cache in one sentence',CW=18,X0=640-SENT.length*CW/2;
+  const sent=Tx(svg,X0,100,SENT,{'text-anchor':'start','font-family':MONO,'font-size':30,textLength:SENT.length*CW,lengthAdjust:'spacingAndGlyphs'});
+  const pieces=[['Explain',0,7],[U+'KV',7,10],[U+'cache',10,16],[U+'in',16,19],[U+'one',19,23],[U+'sentence',23,32]];
+  const ticks=pieces.slice(1).map(p=>S('line',{x1:X0+p[1]*CW,y1:70,x2:X0+p[1]*CW,y2:130,stroke:C.acc,'stroke-width':3,'stroke-dasharray':'6 4'},svg));
+  const SP={dash:'7 5',color:C.muted};
+  const r1=[chip(svg,'<|im_start|>',SP),chip(svg,'system',SP),chip(svg,'…',SP),chip(svg,'<|im_end|>',SP)];
+  const r2pre=[chip(svg,'<|im_start|>',SP),chip(svg,'user',SP)],r2post=[chip(svg,'<|im_end|>',SP)];
+  const r3=[chip(svg,'<|im_start|>',SP),chip(svg,'assistant',SP)];
+  const toks=pieces.map(p=>chip(svg,p[0]));
+  const srcX=pieces.map(p=>X0+(p[1]+p[2])/2*CW),tw=toks.map(c=>c.w);
+  const midX=row(tw,640-(tw.reduce((a,b)=>a+b,0)+50)/2,10);
+  const XL=92,G=10,Y1=165,Y2=245,Y3=365;
+  const r2x=row([...r2pre,...toks,...r2post].map(c=>c.w),XL,G),r1x=row(r1.map(c=>c.w),XL,G),r3x=row(r3.map(c=>c.w),XL,G);
+  const tV=tagPill(svg,r1x.end+66,Y1,'verify');
+  const tS=tagPill(svg,1110,305,'split illustrative');
+  const tI=tagPill(svg,1110,357,'ids illustrative');
+  const caret=S('rect',{x:r3x.end+12,y:Y3-20,width:5,height:40,fill:C.acc},svg);
+  const ids=['840','82','6500','304','825','11652'].map(v=>badge(svg,v));
+  const formula=Tx(svg,600,455,'text → ids  ·  id ∈ {0, …, V−1}',{'font-family':MONO,'font-size':24});
+  function tpl(arr,xs,off,y,p){arr.forEach((c,i)=>place(c,xs[off+i],y-(1-p)*18,1,p));}
+  return function(t){
+    const k=prog(t,300,1300,true),kOut=1-prog(t,2400,2900);
+    ticks.forEach((l,i)=>fade(l,clamp(k*5-i)*kOut));
+    const m=prog(t,1500,2800),q=prog(t,3000,4300);
+    fade(sent,1-m);
+    toks.forEach((c,i)=>{const x1=lerp(srcX[i],midX[i],m);place(c,lerp(x1,r2x[2+i],q),lerp(100,Y2,m),lerp(0.85,1,m),clamp(m*1.6));});
+    fade(tS,prog(t,1900,2800));
+    const a=prog(t,3800,4900);tpl(r2pre,r2x,0,Y2,a);tpl(r2post,r2x,8,Y2,a);
+    const b=prog(t,4600,5700);tpl(r1,r1x,0,Y1,b);fade(tV,b);
+    const c=prog(t,5300,6300);tpl(r3,r3x,0,Y3,c);fade(caret,prog(t,5900,6400));
+    ids.forEach((g,i)=>{const p=prog(t,6700+i*260,7100+i*260);place(g,r2x[2+i],297-(1-p)*12,1,p);});
+    const f=prog(t,8600,9600);fade(formula,f);fade(tI,f);
+  };}});
+
+/* 1.2 */
+D.register({act:1,num:2,id:'a1s3',title:'Token id becomes a vector',
+desc:'The token chip "cache" with id 6500 (illustrative) slides into the embedding table E of size V by d. Row 6500 lights up, slides out and turns upright into a vector x of length d = 1536. The vector then splits into 12 slices, h1 to h12, one per query head, because 12 heads times head dimension 128 equals 1536.',
+steps:[3000,3500,3500],
+build(svg,K){const {C,S,Tx,chip,badge,place,fade,tagPill,hatch,prog,lerp,MONO}=K;
+  const hA=hatch(svg,'a1s3-h',C.acc,C.accSoft,8);
+  Tx(svg,520,26,'E : V × d',{'font-family':MONO,'font-size':22});
+  S('rect',{x:420,y:50,width:200,height:460,rx:8,fill:C.paper,stroke:C.ink,'stroke-width':2},svg);
+  for(let i=1;i<30;i++)S('line',{x1:420,x2:620,y1:50+i*460/30,y2:50+i*460/30,stroke:C.faint,'stroke-width':1.5},svg);
+  const ghost=S('rect',{x:420,y:294,width:200,height:14,fill:C.accSoft,stroke:C.acc,'stroke-width':2},svg);
+  const rowLbl=Tx(svg,330,301,'row 6500',{'font-family':MONO,'font-size':20});
+  const c=chip(svg,U+'cache'),bd=badge(svg,'6500');const tg=tagPill(svg,170,350,'illustrative');
+  const vm=S('rect',{x:420,y:294,width:200,height:14,fill:C.acc,stroke:C.ink,'stroke-width':2},svg);
+  const segG=S('g',{},svg),segs=[],lbls=[];
+  for(let i=0;i<12;i++){segs.push(S('rect',{x:900,width:64,height:36,fill:i%2?hA:C.acc,stroke:C.ink,'stroke-width':2},segG));
+    lbls.push(Tx(svg,990,0,'h'+(i+1),{'text-anchor':'start','font-family':MONO,'font-size':20}));}
+  const xL=Tx(svg,932,22,'x ∈ ℝᵈ',{'font-size':22}),dL=Tx(svg,932,540,'d = 1536',{'font-family':MONO,'font-size':22});
+  const brace=S('path',{d:'M1040 44 Q1056 44 1056 60 L1056 266 L1068 280 L1056 294 L1056 500 Q1056 516 1040 516',fill:'none',stroke:C.ink,'stroke-width':2.5},svg);
+  const f1=Tx(svg,1165,262,'12 × 128',{'font-family':MONO,'font-size':24}),f2=Tx(svg,1165,298,'= 1536',{'font-family':MONO,'font-size':24});
+  return function(t){
+    const c1=prog(t,400,1700),gone=K.prog(t,1300,1800);
+    place(c,lerp(170,470,c1),lerp(240,300,c1),lerp(1,0.5,c1),1-gone);
+    place(bd,170,292,1,1-prog(t,300,900));fade(tg,1-prog(t,300,900));
+    const hl=prog(t,1700,2500);fade(ghost,hl);fade(rowLbl,prog(t,2000,2700));
+    const v=prog(t,3200,5200),s=prog(t,6600,8200);
+    vm.setAttribute('x',lerp(420,900,v));vm.setAttribute('y',lerp(294,64,v));vm.setAttribute('width',lerp(200,64,v));vm.setAttribute('height',lerp(14,432,v));
+    fade(vm,hl*(1-s));
+    const gap=lerp(0,3.5,s),H=12*36+11*gap,top=280-H/2;
+    segs.forEach((r,i)=>r.setAttribute('y',(top+i*(36+gap)).toFixed(1)));fade(segG,s);
+    lbls.forEach((l,i)=>{l.setAttribute('y',(top+i*(36+gap)+18).toFixed(1));fade(l,prog(t,7000+i*110,7400+i*110));});
+    const lab=prog(t,5000,6000)*(1-s);fade(xL,lab);fade(dL,lab);
+    const f=prog(t,8600,9600);fade(brace,f);fade(f1,f);fade(f2,f);
+  };}});
+
+/* 1.3 */
+D.register({act:1,num:3,id:'a1s4',title:'Up through 28 layers',
+desc:'A tower of 28 layers, L1 at the bottom and L28 at the top. A zoomed view of one layer shows attention, where 12 query heads share 2 key-value heads, 6 queries per KV pair, followed by an MLP, each with a residual add. The six prompt vectors climb the tower layer by layer while a counter runs from 1 to 28. At the top, the vector at the last position is enlarged and points to the next token, still unknown.',
+steps:[3000,4000,3000],
+build(svg,K){const {C,S,Tx,chip,place,fade,vec,arrow,box,hatch,prog,lerp,MONO}=K;
+  const hKV=hatch(svg,'a1s4-kv',C.ink,C.paper,7);
+  const N=28,TX=90,TW=410,ly=i=>470-i*14.5;
+  const bars=[];for(let i=0;i<N;i++)bars.push(S('rect',{x:TX,y:ly(i)-5,width:TW,height:10,rx:3,fill:C.paper,stroke:C.line,'stroke-width':1.5},svg));
+  [[0,'L1'],[13,'L14'],[27,'L28']].forEach(([i,l])=>Tx(svg,TX-12,ly(i),l,{'text-anchor':'end','font-family':MONO,'font-size':20}));
+  const front=S('rect',{x:TX-6,width:TW+12,height:16,rx:5,fill:'none',stroke:C.acc,'stroke-width':3},svg);
+  const con1=S('line',{x1:TX+TW+6,x2:600,y2:30,stroke:C.muted,'stroke-width':1.5,'stroke-dasharray':'4 4'},svg);
+  const con2=S('line',{x1:TX+TW+6,x2:600,y2:530,stroke:C.muted,'stroke-width':1.5,'stroke-dasharray':'4 4'},svg);
+  /* callout: one layer */
+  const co=S('g',{},svg);
+  box(co,600,30,650,500,{rx:20,stroke:C.muted});
+  Tx(co,628,58,'layer ℓ',{'text-anchor':'start','font-weight':700,'font-size':24});
+  const ctr=Tx(co,1225,58,'ℓ = 1 / 28',{'text-anchor':'end','font-family':MONO,'font-size':22});
+  box(co,640,98,540,64,{rx:12});Tx(co,910,130,'MLP',{'font-weight':600});
+  box(co,640,220,540,232,{rx:12});Tx(co,662,246,'attention',{'text-anchor':'start','font-weight':600});
+  [690,930].forEach(base=>{
+    for(let j=0;j<6;j++)S('rect',{x:base+j*22,y:282,width:14,height:86,rx:3,fill:C.paper,stroke:C.ink,'stroke-width':2},co);
+    S('rect',{x:base+150,y:282,width:18,height:86,rx:3,fill:hKV,stroke:C.ink,'stroke-width':2},co);
+    S('rect',{x:base+176,y:282,width:18,height:86,rx:3,fill:hKV,stroke:C.ink,'stroke-width':2},co);
+    S('path',{d:'M'+(base+62)+' 278 V266 H'+(base+172)+' V278',fill:'none',stroke:C.acc,'stroke-width':2.5},co);
+    Tx(co,base+62,390,'Q × 6',{'font-family':MONO,'font-size':20});
+    Tx(co,base+159,390,'K',{'font-family':MONO,'font-size':20});Tx(co,base+185,390,'V',{'font-family':MONO,'font-size':20});});
+  Tx(co,910,425,'12 Q · 2 KV · 12 ÷ 2 = 6',{'font-family':MONO,'font-size':22});
+  const plus=(y)=>{S('circle',{cx:910,cy:y,r:13,fill:C.paper,stroke:C.ink,'stroke-width':2},co);Tx(co,910,y+1,'+',{'font-size':24,'font-weight':700});};
+  plus(190);plus(80);
+  S('line',{x1:910,y1:452,x2:910,y2:203,stroke:C.ink,'stroke-width':2},co);S('line',{x1:910,y1:177,x2:910,y2:162,stroke:C.ink,'stroke-width':2},co);
+  S('line',{x1:910,y1:98,x2:910,y2:93,stroke:C.ink,'stroke-width':2},co);
+  arrow(co,910,522,910,456,{color:C.ink,w:2.5,head:12});
+  S('path',{d:'M910 500 H1215 V80 H923 M1215 190 H923',fill:'none',stroke:C.muted,'stroke-width':2,'stroke-dasharray':'6 5'},co);
+  /* prompt vectors */
+  const vx=[0,1,2,3,4,5].map(i=>TX+45+i*64),vs=vx.map(()=>vec(svg,18,40));
+  const outA=arrow(svg,820,280,960,280,{color:C.acc,w:4,p:0});
+  const q=chip(svg,'?',{w:60});const qL=Tx(svg,1010,335,'next token',{'font-size':20,fill:C.muted});
+  const lastL=Tx(svg,760,368,'last position',{'font-size':20,fill:C.muted});
+  return function(t){
+    const a=prog(t,300,1400),up=prog(t,1500,2800),f=27*prog(t,3200,6800,true),e=prog(t,7000,7800);
+    const L=t>=7000?28:Math.floor(f+1e-6);
+    bars.forEach((r,i)=>{const done=t>=3200&&i<L;r.setAttribute('fill',done?C.accSoft:C.paper);r.setAttribute('stroke',done?C.acc:C.line);});
+    const fy=ly(f);front.setAttribute('y',(fy-8).toFixed(1));fade(front,a*(1-e));
+    ctr.textContent='ℓ = '+Math.min(28,Math.floor(f+1e-6)+1)+' / 28';
+    [con1,con2].forEach(l=>{l.setAttribute('y1',fy.toFixed(1));fade(l,a*(1-e));});fade(co,a*(1-e));
+    const big=prog(t,7600,8900),dim=prog(t,7400,8000);
+    vs.forEach((g,i)=>{let y=t<3200?lerp(525,ly(0),up):fy;y=lerp(y,42,e);
+      if(i===5){g.r.setAttribute('fill',big>0?C.acc:C.paper);place(g,lerp(vx[i],760,big),lerp(y,280,big),lerp(1,3,big),1);}
+      else place(g,vx[i],y,1,lerp(1,0.45,dim));});
+    outA.set(prog(t,8900,9500),C.acc);const qa=prog(t,9200,9900);place(q,1010,280,1,qa);fade(qL,qa);fade(lastL,prog(t,8800,9500));
+  };}});
+
+/* 1.4 */
+D.register({act:1,num:4,id:'a1s5',title:'Pick the next token',
+desc:'The last-position vector h_last is multiplied by W_out, mapping d to V scores. Four candidate tokens, The, A, KV and In, get logits 6.2, 5.5, 3.9 and 2.7 (illustrative). Softmax, p_i = e to the z_i over the sum of e to the z_j, turns them into 61, 31, 6 and 2 percent. "The" is picked, by argmax or sampling, and is appended after <|im_start|>assistant; the loop repeats until <|im_end|>.',
+steps:[3000,3000,3500],
+build(svg,K){const {C,S,Tx,chip,place,fade,vec,arrow,tagPill,prog,lerp,row,MONO}=K;
+  const v=vec(svg,40,220,{fill:C.acc,seg:6});place(v,100,280);Tx(svg,100,420,'h_last',{'font-family':MONO,'font-size':20});
+  const ar=arrow(svg,140,280,330,280,{color:C.ink,w:3,p:0});
+  const wL=Tx(svg,235,250,'× W_out',{'font-family':MONO,'font-size':22}),dL=Tx(svg,235,312,'d → V',{'font-family':MONO,'font-size':20,fill:C.muted});
+  const pick=Tx(svg,235,150,'argmax | sample',{'font-family':MONO,'font-size':20,fill:C.muted});
+  const names=['The','A','KV','In'],z=[6.2,5.5,3.9,2.7],ys=[150,230,310,390];
+  const ez=z.map(Math.exp),sum=ez.reduce((a,b)=>a+b,0),p=ez.map(e=>e/sum);
+  const chips=names.map(n=>chip(svg,n)),bars=[],vals=[];
+  names.forEach((n,i)=>{bars.push(S('rect',{x:500,y:ys[i]-16,height:32,rx:4,fill:C.bar},svg));vals.push(Tx(svg,0,ys[i]+1,'',{'text-anchor':'start','font-family':MONO,'font-size':22}));});
+  const dots=Tx(svg,420,452,'⋮',{'font-size':30,fill:C.muted});
+  const hz=Tx(svg,500,100,'logits z',{'text-anchor':'start','font-family':MONO,'font-size':22}),hp=Tx(svg,500,100,'p = softmax(z)',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  const tg=tagPill(svg,1150,100,'illustrative');
+  const fml=Tx(svg,780,505,'p_i = exp(z_i) / Σ_j exp(z_j)',{'font-family':MONO,'font-size':26});
+  const check=Tx(svg,368,150,'✓',{fill:C.acc,'font-size':32,'font-weight':700});
+  const SP={dash:'7 5',color:C.muted};const seq=[chip(svg,'<|im_start|>',SP),chip(svg,'assistant',SP)];
+  const fly=chip(svg,'The',{stroke:C.acc,sw:4});
+  const sx=row([seq[0].w,seq[1].w,fly.w],560,10);
+  const loop=Tx(svg,sx[2]+fly.w/2+18,45,'↻ until <|im_end|>',{'text-anchor':'start','font-family':MONO,'font-size':20});
+  return function(t){
+    ar.set(prog(t,300,1300));const lab=prog(t,800,1500);fade(wL,lab);fade(dL,lab);
+    const m=prog(t,3400,5200),h=prog(t,3000,3600);fade(hz,prog(t,1000,1600)*(1-h));fade(hp,h);fade(tg,prog(t,1000,1600));
+    chips.forEach((c,i)=>{const a=prog(t,900+i*150,1500+i*150);place(c,420,ys[i],1,a);
+      const g=prog(t,1200+i*150,2600+i*150);const L=lerp(z[i]/7*480,p[i]*480,m)*g;bars[i].setAttribute('width',Math.max(0,L).toFixed(1));
+      vals[i].setAttribute('x',(500+L+12).toFixed(1));vals[i].textContent=m<0.5?z[i].toFixed(1):Math.round(p[i]*100)+'%';
+      fade(vals[i],g*(m<0.5?1-m*2:(m-0.5)*2));});
+    fade(dots,prog(t,1800,2400));fade(fml,prog(t,4800,5800));
+    const s=prog(t,6000,6600);fade(check,s);fade(pick,s);
+    chips[0].r.setAttribute('stroke',s>0.5?C.acc:C.ink);chips[0].r.setAttribute('stroke-width',s>0.5?4:2);
+    seq.forEach((c,i)=>place(c,sx[i],45,1,prog(t,6200,6800)));
+    const f=prog(t,6800,8100);place(fly,lerp(420,sx[2],f),lerp(150,45,f),1,t>6800?1:0);
+    fade(loop,prog(t,8300,9100));
+  };}});
+
+/* 1.5 */
+D.register({act:1,num:5,id:'a1s6',title:'Prefill once, then decode',
+desc:'A GPU timeline (illustrative shape). Prefill runs once over all N prompt tokens in a single pass and writes 8 KV entries at once. Decode then runs one pass per new token, t1 to t6, each adding one KV entry, so the count grows from 8 to 14. Finally the size of one KV entry is built term by term: 2 for K and V, times 28 layers, times 2 KV heads, times head dimension 128, times 2 bytes at 16-bit, equals 28,672 bytes, which is 28 KiB per token; the total is n times 28 KiB.',
+steps:[3500,4500,4500],
+build(svg,K){const {C,S,Tx,chip,place,fade,arrow,box,tagPill,hatch,prog,lerp,row,MONO}=K;
+  const hKV=hatch(svg,'a1s6-kv',C.ink,C.paper,7);
+  Tx(svg,62,105,'GPU',{'font-weight':700,'font-size':24});
+  box(svg,110,50,1130,110,{rx:14,stroke:C.line});
+  arrow(svg,110,185,1240,185,{color:C.muted,w:2});Tx(svg,1238,210,'time',{'text-anchor':'end','font-size':20,fill:C.muted});
+  tagPill(svg,1130,28,'illustrative shape');
+  const pf=S('rect',{x:125,y:62,height:86,rx:10,fill:C.accSoft,stroke:C.acc,'stroke-width':2.5},svg);
+  const pfL=Tx(svg,255,28,'prefill · N tokens',{'font-family':MONO,'font-size':20});
+  const mini=[];for(let r=0;r<2;r++)for(let c=0;c<4;c++){const g=chip(svg,'',{w:44,h:18,fill:C.paper,stroke:C.ink,sw:2});place(g,170+c*55,92+r*30,1,0);mini.push(g);}
+  const dL=Tx(svg,690,28,'decode · 1 token / pass',{'font-family':MONO,'font-size':20});
+  const dec=[];for(let k=0;k<6;k++){const g=S('g',{},svg);const x=410+k*95;
+    S('rect',{x,y:62,width:80,height:86,rx:10,fill:C.paper,stroke:C.ink,'stroke-width':2},g);
+    const c=chip(g,'',{w:44,h:18,fill:C.acc,stroke:C.ink});place(c,x+40,92);
+    Tx(g,x+40,126,'t'+(k+1),{'font-family':MONO,'font-size':20});dec.push(g);}
+  const ell=Tx(svg,1100,105,'…',{'font-size':30,fill:C.muted});
+  Tx(svg,110,232,'KV',{'text-anchor':'start','font-weight':700,'font-size':22});
+  const sq=[];for(let i=0;i<14;i++)sq.push(S('rect',{x:160+i*34,y:218,width:28,height:28,rx:3,fill:hKV,stroke:C.ink,'stroke-width':2},svg));
+  const nL=Tx(svg,160+14*34+16,232,'n = 0',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  /* formula */
+  const T=[['2','K,V'],['×'],['28','layers'],['×'],['2','KV heads'],['×'],['128','head dim'],['×'],['2 B','16-bit'],['='],['28,672 B']];
+  const FS=36,ws=T.map(x=>K.mw(x[0],FS)),tx=row(ws,640-(ws.reduce((a,b)=>a+b,0)+30*(ws.length-1))/2,30);
+  const terms=T.map((x,i)=>{const g=S('g',{},svg);Tx(g,tx[i],370,x[0],{'font-family':MONO,'font-size':FS,'font-weight':x[0]==='28,672 B'?700:400,fill:x[0]==='28,672 B'?C.acc:C.ink});
+    if(x[1])Tx(g,tx[i],420,x[1],{'font-size':20,fill:C.muted});return g;});
+  const ul=S('line',{x1:tx[10]-ws[10]/2,x2:tx[10]+ws[10]/2,y1:396,y2:396,stroke:C.acc,'stroke-width':3},svg);
+  const l3a=Tx(svg,400,490,'= 28 KiB per token',{'font-family':MONO,'font-size':26});
+  const l3b=Tx(svg,900,490,'total = n × 28 KiB',{'font-family':MONO,'font-size':26});
+  const opsAt=[8200,8550,8700,9050,9200,9550,9700,10050,10200,10900,11000];
+  return function(t){
+    const w=prog(t,400,1800);pf.setAttribute('width',(260*w).toFixed(1));fade(pf,w>0?1:0);
+    mini.forEach((g,i)=>place(g,170+(i%4)*55,92+Math.floor(i/4)*30,1,prog(t,700+i*40,1500+i*40)));
+    fade(pfL,prog(t,1200,1800));fade(dL,prog(t,3600,4100));
+    let n=0;
+    sq.forEach((r,i)=>{let o;if(i<8)o=prog(t,2200+i*90,2600+i*90);else{const s=3700+(i-8)*680;o=prog(t,s+400,s+650);}fade(r,o);if(o>0.5)n++;});
+    nL.textContent='n = '+n;fade(nL,prog(t,2200,2600));
+    dec.forEach((g,k)=>{const s=3700+k*680;fade(g,prog(t,s,s+300));});
+    fade(ell,prog(t,7600,8000));
+    terms.forEach((g,i)=>fade(g,prog(t,opsAt[i],opsAt[i]+400)));fade(ul,prog(t,11200,11500));
+    fade(l3a,prog(t,11500,11900));fade(l3b,prog(t,11900,12300));
+  };}});
+
+})(window.VLLMDeck);
+</script>
+
+<script data-act="2">
+/* ============ ACT 2 · The KV cache ============ */
+(function(D){
+'use strict';
+const U='␣';
+const K0=D.kit;
+function vHatch(svg,id){const {S,C}=K0;const d=svg.querySelector('defs')||S('defs',{},svg);
+  const pt=S('pattern',{id,patternUnits:'userSpaceOnUse',width:8,height:8,patternTransform:'rotate(-45)'},d);
+  S('rect',{width:8,height:8,fill:C.accSoft},pt);S('line',{x1:0,y1:0,x2:0,y2:8,stroke:C.acc,'stroke-width':2.8},pt);return 'url(#'+id+')';}
+/* KV entry = square */
+function kvSq(p,s,fill){const {S,C}=K0;const g=S('g',{},p);S('rect',{x:-s/2,y:-s/2,width:s,height:s,rx:3,fill,stroke:C.ink,'stroke-width':2},g);return g;}
+function draw(path,p){path.setAttribute('stroke-dashoffset',(1-p).toFixed(3));}
+const fmt=n=>n.toLocaleString('en-US');
+
+/* 2.1 */
+D.register({act:2,num:1,id:'a2s1',title:'Attention looks back',
+desc:'Seven token chips: the six prompt tokens and the new token "The". Each token drops a key square K and a value square V. The new token\'s query vector q reaches back to every K, scoring q·k divided by the square root of 128. Softmax turns scores into weights w, shown as bars (illustrative). The V squares, scaled by their weights, flow into one output vector: the sum of w_i times v_i, that is softmax(q·K transpose / √128)·V.',
+steps:[3000,3500,4000],
+build(svg,K){const {C,S,Tx,chip,place,fade,vec,tagPill,hatch,prog,lerp,row,MONO}=K;
+  const hK=hatch(svg,'a2s1-k',C.ink,C.paper,7),hV=vHatch(svg,'a2s1-v');
+  const labels=['Explain',U+'KV',U+'cache',U+'in',U+'one',U+'sentence','The'];
+  const chips=labels.map((l,i)=>chip(svg,l,i===6?{stroke:C.acc,sw:3.5}:{}));
+  const xs=row(chips.map(c=>c.w),0,12),off=560-xs.end/2,cx=xs.map(x=>x+off);
+  chips.forEach((c,i)=>place(c,cx[i],70));
+  const lK=Tx(svg,60,150,'K',{'font-family':MONO,'font-weight':700,'font-size':24}),lV=Tx(svg,60,205,'V',{'font-family':MONO,'font-weight':700,'font-size':24});
+  const lW=Tx(svg,60,320,'w',{'font-family':MONO,'font-weight':700,'font-size':24});
+  const curves=cx.map(x=>S('path',{d:'M1046 150 Q '+((x+1046)/2).toFixed(0)+' '+(150-(1046-x)*0.09).toFixed(0)+' '+x.toFixed(0)+' 133',fill:'none',stroke:C.acc,'stroke-width':2.5,pathLength:1,'stroke-dasharray':'1 1','stroke-dashoffset':1},svg));
+  const ks=cx.map(()=>kvSq(svg,32,hK)),vs=cx.map(()=>kvSq(svg,32,hV));
+  const qLink=S('path',{d:'M'+(cx[6]+40).toFixed(0)+' 70 Q 1060 70 1060 112',fill:'none',stroke:C.acc,'stroke-width':2.5,'stroke-dasharray':'6 5'},svg);
+  const q=vec(svg,22,64,{fill:C.acc});place(q,1060,150,1,0);
+  const qL=Tx(svg,1100,150,'q',{'font-family':MONO,'font-weight':700,'font-size':24});
+  const sL=Tx(svg,1060,250,'q·k / √128',{'font-family':MONO,'font-size':22});
+  const smL=Tx(svg,1060,292,'softmax → w',{'font-family':MONO,'font-size':22});
+  const tg=tagPill(svg,1060,336,'illustrative');
+  const w=[.05,.30,.35,.05,.05,.10,.10];
+  const bars=cx.map((x,i)=>S('rect',{x:x-14,width:28,y:360,height:0,rx:3,fill:C.bar},svg));
+  S('line',{x1:cx[0]-30,x2:cx[6]+30,y1:361,y2:361,stroke:C.line,'stroke-width':2},svg);
+  const fly=cx.map(()=>kvSq(svg,32,hV));
+  const out=vec(svg,34,96,{fill:hV,seg:4});
+  const outL=Tx(svg,600,470,'Σ wᵢ vᵢ',{'text-anchor':'start','font-family':MONO,'font-size':24});
+  const fml=Tx(svg,1000,470,'softmax(q·Kᵀ/√128)·V',{'font-family':MONO,'font-size':22});
+  return function(t){
+    cx.forEach((x,i)=>{const p=prog(t,300+i*220,1000+i*220);place(ks[i],x,lerp(70,150,p),lerp(.4,1,p),p);place(vs[i],x,lerp(70,205,p),lerp(.4,1,p),p);});
+    const kl=prog(t,1600,2300);fade(lK,kl);fade(lV,kl);
+    const qa=prog(t,3000,3600);place(q,1060,150,1,qa);fade(qL,qa);fade(qLink,qa);
+    curves.forEach((c,i)=>{draw(c,prog(t,3600+i*180,4300+i*180));fade(c,t>3600?1:0);});
+    fade(sL,prog(t,5300,6000));
+    const g=prog(t,6600,7800);bars.forEach((b,i)=>{const h=w[i]*260*g;b.setAttribute('y',(360-h).toFixed(1));b.setAttribute('height',h.toFixed(1));});
+    const sm=prog(t,6600,7200);fade(smL,sm);fade(tg,sm);fade(lW,sm);
+    fly.forEach((f,i)=>{const s0=8000+i*150,p=prog(t,s0,s0+1100);
+      place(f,lerp(cx[i],560,p),lerp(205,470,p),lerp(1,0.5+w[i]*2,p),t>s0?1-prog(t,s0+900,s0+1100):0);});
+    const o=prog(t,9200,9800);place(out,560,470,1,o);fade(outL,o);fade(fml,prog(t,9600,10300));
+  };}});
+
+/* 2.2 and 2.3 share one grid */
+function gridScene(cache){return function(svg,K){const {C,S,Tx,place,fade,hatch,prog,MONO}=K;
+  const hK=hatch(svg,(cache?'a2s3':'a2s2')+'-k',C.ink,C.paper,7);
+  const X0=260,CW=56,ry=r=>120+r*62;
+  Tx(svg,X0-36,62,'pos',{'text-anchor':'end','font-family':MONO,'font-size':20,fill:C.muted});
+  for(let i=0;i<11;i++)Tx(svg,X0+i*CW,62,String(i+1),{'font-family':MONO,'font-size':20,fill:C.muted});
+  const band=S('rect',{x:X0-32,width:11*CW+8,height:52,rx:10,fill:'none',stroke:C.acc,'stroke-width':2.5,'stroke-dasharray':'7 5'},svg);
+  ['prefill','step 1','step 2','step 3','step 4','step 5'].forEach((l,r)=>Tx(svg,X0-36,ry(r),l,{'text-anchor':'end','font-family':MONO,'font-size':20}));
+  const cells=[];
+  for(let r=0;r<6;r++){const n=r===0?6:6+r;for(let i=0;i<n;i++){
+    const comp=!cache||r===0||i===n-1;let g;
+    if(comp){g=S('g',{},svg);S('circle',{r:16,fill:C.acc,stroke:C.ink,'stroke-width':2},g);}
+    else g=kvSq(svg,30,hK);
+    cells.push({g,r,i,comp});}}
+  Tx(svg,1060,130,'computed',{'font-size':22,fill:C.muted});
+  const num=Tx(svg,1060,195,'0',{'font-family':MONO,'font-size':60,'font-weight':700});
+  const f1=Tx(svg,1060,300,cache?'6 + 1 × 5':'6+7+8+9+10+11',{'font-family':MONO,'font-size':24});
+  const f2=Tx(svg,1060,350,cache?'= 11  (vs 51)':'= 51',{'font-family':MONO,'font-size':30,'font-weight':700,fill:C.acc});
+  const f3=Tx(svg,1060,410,cache?'∝ n':'∝ n²',{'font-family':MONO,'font-size':28});
+  const lg=S('g',{},svg);S('circle',{cx:X0,cy:515,r:14,fill:C.acc,stroke:C.ink,'stroke-width':2},lg);
+  Tx(lg,X0+24,515,'compute',{'text-anchor':'start','font-size':20});
+  if(cache){const s=kvSq(lg,26,hK);place(s,X0+170,515);Tx(lg,X0+194,515,'read KV',{'text-anchor':'start','font-size':20});}
+  const start=r=>r===0?300:2500+(r-1)*1000;
+  return function(t){let cnt=0,active=-1;
+    cells.forEach(c=>{const s=start(c.r)+c.i*45,o=prog(t,s,s+350);place(c.g,X0+c.i*CW,ry(c.r),K.lerp(.5,1,o),o);if(c.comp&&o>0.5)cnt++;});
+    for(let r=0;r<6;r++)if(t>=start(r))active=r;
+    if(active>=0&&t<7500){band.setAttribute('y',ry(active)-26);fade(band,1);}else fade(band,0);
+    num.textContent=String(cnt);fade(lg,prog(t,300,900));
+    fade(f1,prog(t,7700,8400));fade(f2,prog(t,8600,9300));fade(f3,prog(t,9400,10100));
+  };};}
+D.register({act:2,num:2,id:'a2s2',title:'Without a cache: recompute',
+desc:'A grid of positions 1 to 11 against passes. Prefill computes 6 positions. With no cache, decode step 1 recomputes all 7 positions, step 2 all 8, up to step 5 with 11. The computed counter reaches 6+7+8+9+10+11 = 51: work grows like n squared.',
+steps:[2500,5000,3000],build:gridScene(false)});
+D.register({act:2,num:3,id:'a2s3',title:'With a cache: reuse',
+desc:'The same grid with a KV cache. Prefill computes 6 positions. Each decode step reads the stored K and V squares of earlier positions and computes only the one new position. The computed counter reaches 6 + 1 × 5 = 11, against 51 without a cache: work grows like n.',
+steps:[2500,5000,3000],build:gridScene(true)});
+
+/* 2.4 */
+D.register({act:2,num:4,id:'a2s4',title:'Fewer KV heads, smaller cache',
+desc:'Twelve query heads Q, at first each with its own K and V square: 2 × 28 × 12 × 128 × 2 = 172,032 bytes, 168 KiB per token. The heads group into two sets of 6 and the twelve KV pairs merge into 2: 2 × 28 × 2 × 128 × 2 = 28,672 bytes, 28 KiB per token. The bar shrinks by 12 ÷ 2 = 6 times.',
+steps:[3000,3500,3500],
+build(svg,K){const {C,S,Tx,place,fade,hatch,prog,lerp,MONO}=K;
+  const hK=hatch(svg,'a2s4-k',C.ink,C.paper,7),hV=vHatch(svg,'a2s4-v');
+  const qx=j=>150+j*32,lead=g=>150+(g*6+2.5)*32;
+  const qs=[];for(let j=0;j<12;j++)qs.push(S('rect',{x:qx(j)-8,y:110,width:16,height:90,rx:3,fill:C.paper,stroke:C.ink,'stroke-width':2},svg));
+  const qL=Tx(svg,326,232,'Q × 12',{'font-family':MONO,'font-size':22});
+  const br=[0,1].map(g=>S('path',{d:'M'+(qx(g*6)-8)+' 100 V88 H'+(qx(g*6+5)+8)+' V100',fill:'none',stroke:C.acc,'stroke-width':3},svg));
+  const brL=[0,1].map(g=>Tx(svg,lead(g),68,'6',{'font-family':MONO,'font-size':22,fill:C.acc,'font-weight':700}));
+  const pairs=[];for(let j=0;j<12;j++){const g=S('g',{},svg);const k=kvSq(g,28,hK),v=kvSq(g,28,hV);place(k,0,0);place(v,0,34);pairs.push(g);}
+  const kvA=Tx(svg,326,390,'K,V × 12',{'font-family':MONO,'font-size':22}),kvB=Tx(svg,326,390,'K,V × 2',{'font-family':MONO,'font-size':22,'font-weight':700});
+  const MX=520,BX=620;
+  const f1=Tx(svg,BX,140,'2 × 28 × 12 × 128 × 2 = 172,032 B',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  const b1=S('rect',{x:BX,y:165,height:38,rx:4,fill:C.bar},svg);const b1L=Tx(svg,BX+MX+14,184,'168 KiB',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  const f2=Tx(svg,BX,280,'2 × 28 × 2 × 128 × 2 = 28,672 B',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  const w2=MX*28672/172032;
+  const b2=S('rect',{x:BX,y:305,height:38,rx:4,fill:hV,stroke:C.acc,'stroke-width':2},svg);const b2L=Tx(svg,BX+w2+14,324,'28 KiB',{'text-anchor':'start','font-family':MONO,'font-size':22,'font-weight':700});
+  const r1=Tx(svg,880,430,'÷ 6',{'font-family':MONO,'font-size':52,'font-weight':700,fill:C.acc});
+  const r2=Tx(svg,880,490,'12 ÷ 2 = 6',{'font-family':MONO,'font-size':24});
+  return function(t){
+    qs.forEach((q,j)=>fade(q,prog(t,200+j*40,800+j*40)));fade(qL,prog(t,600,1200));
+    const m=prog(t,3300,5000),gone=prog(t,4300,5000);
+    pairs.forEach((p,j)=>{const g=j<6?0:1,surv=j===2||j===8;place(p,lerp(qx(j),lead(g),m),290,1,prog(t,800+j*60,1300+j*60)*(surv?1:1-gone));});
+    const c=prog(t,4800,5300);fade(kvA,prog(t,1000,1600)*(1-c));fade(kvB,c);
+    const bb=prog(t,3000,3600);br.forEach(b=>fade(b,bb));brL.forEach(b=>fade(b,bb));
+    fade(f1,prog(t,1500,2100));b1.setAttribute('width',(MX*prog(t,1800,2900)).toFixed(1));fade(b1L,prog(t,2400,2900));
+    fade(f2,prog(t,5000,5600));b2.setAttribute('width',(w2*prog(t,5300,6300)).toFixed(1));fade(b2,t>5300?1:0);fade(b2L,prog(t,5900,6400));
+    fade(r1,prog(t,6700,7400));fade(r2,prog(t,7300,8000));
+  };}});
+
+/* 2.5 */
+D.register({act:2,num:5,id:'a2s5',title:'Cache grows with context',
+desc:'KV bytes equal n times 28,672 bytes. A bar for request A grows along an axis of n tokens from 0 to 32,768. At n = 1,024 it holds 28 MiB, at 8,192 it holds 224 MiB, and at 32,768 it holds 896 MiB. Ten requests at 32,768 tokens would need 8,960 MiB, about 8.75 GiB.',
+steps:[3000,3000,4000],
+build(svg,K){const {C,S,Tx,place,fade,reqDot,hatch,prog,lerp,MONO}=K;
+  const hV=vHatch(svg,'a2s5-v');const X0=140,W=1000,xn=n=>X0+n/32768*W,MiB=n=>n*28672/1048576;
+  Tx(svg,640,36,'KV bytes = n × 28,672 B',{'font-family':MONO,'font-size':26});
+  S('line',{x1:X0,x2:X0+W+10,y1:300,y2:300,stroke:C.ink,'stroke-width':2},svg);
+  [0,8192,16384,24576,32768].forEach(n=>{S('line',{x1:xn(n),x2:xn(n),y1:300,y2:310,stroke:C.ink,'stroke-width':2},svg);Tx(svg,xn(n),330,fmt(n),{'font-family':MONO,'font-size':20,fill:C.muted});});
+  Tx(svg,X0+W+10,362,'n tokens',{'text-anchor':'end','font-size':20,fill:C.muted});
+  const bar=S('rect',{x:X0,y:205,height:70,rx:6,fill:hV,stroke:C.acc,'stroke-width':2.5},svg);
+  const dot=reqDot(svg,'A');
+  const live=Tx(svg,1140,90,'',{'text-anchor':'end','font-family':MONO,'font-size':22});
+  const marks=[1024,8192,32768].map(n=>{const g=S('g',{},svg),x=xn(n);
+    S('line',{x1:x,x2:x,y1:186,y2:300,stroke:C.ink,'stroke-width':2,'stroke-dasharray':'5 4'},g);
+    Tx(g,Math.min(x,1080),140,'n = '+fmt(n),{'font-family':MONO,'font-size':20});
+    Tx(g,Math.min(x,1080),168,fmt(MiB(n))+' MiB',{'font-family':MONO,'font-size':22,'font-weight':700});return g;});
+  const s1=Tx(svg,640,430,'10 requests × 896 MiB = 8,960 MiB',{'font-family':MONO,'font-size':24});
+  const s2=Tx(svg,640,475,'≈ 8.75 GiB',{'font-family':MONO,'font-size':26,'font-weight':700,fill:C.acc});
+  return function(t){
+    let n=1024*prog(t,400,2400);if(t>=3200)n=lerp(1024,8192,prog(t,3200,5400));if(t>=6200)n=lerp(8192,32768,prog(t,6200,8200));
+    const x=xn(n);bar.setAttribute('width',Math.max(0,x-X0).toFixed(1));fade(bar,t>400?1:0);
+    place(dot,Math.min(x+30,1180),240,1,prog(t,0,500));
+    live.textContent='n = '+fmt(Math.round(n))+'  →  '+fmt(Math.round(MiB(n)))+' MiB';fade(live,t>400?1:0);
+    fade(marks[0],prog(t,2200,2800));fade(marks[1],prog(t,5200,5800));fade(marks[2],prog(t,8000,8600));
+    fade(s1,prog(t,8600,9200));fade(s2,prog(t,9200,9900));
+  };}});
+
+/* 2.6 */
+D.register({act:2,num:6,id:'a2s6',title:'Weights and KV share memory',
+desc:'A GPU memory bar of 24 GB (illustrative). gpu_memory_utilization 0.9 caps vLLM at 21.6 GB (verify). Weights take about 1.54 billion parameters times 2 bytes, 3.1 GB (verify). Activations take about 1 GB (illustrative). The rest, about 17.5 GB, fills with KV squares: 17.5 GB divided by 28,672 bytes is about 611 thousand tokens. At 2,048 tokens per request that is about 298 requests, shown as dots A, B, C and more.',
+steps:[3000,3500,3500,3500],
+build(svg,K){const {C,S,Tx,place,fade,reqDot,tagPill,hatch,prog,lerp,MONO}=K;
+  const hK=hatch(svg,'a2s6-k',C.ink,C.paper,7),hR=hatch(svg,'a2s6-r',C.line,C.paper,8),hA=hatch(svg,'a2s6-a',C.muted,C.faint,6);
+  const GB=24,BX=140,BW=1000,sx=g=>BX+g/GB*BW;
+  const budget=GB*0.9,wGB=1.54*2,actGB=1.0,kvGB=budget-wGB-actGB,tok=kvGB*1e9/28672,req=Math.floor(tok/2048);
+  const fr=S('g',{},svg);
+  S('rect',{x:BX,y:150,width:BW,height:80,rx:8,fill:C.paper,stroke:C.ink,'stroke-width':2},fr);
+  Tx(fr,BX,118,'GPU memory',{'text-anchor':'start','font-weight':700,'font-size':22});
+  Tx(fr,BX+BW,118,'24 GB',{'text-anchor':'end','font-family':MONO,'font-size':22});
+  const tg1=tagPill(fr,985,118,'illustrative');
+  const res=S('rect',{x:sx(budget),y:152,width:sx(GB)-sx(budget)-2,height:76,fill:hR},svg);
+  const bl=S('g',{},svg);S('line',{x1:sx(budget),x2:sx(budget),y1:132,y2:248,stroke:C.acc,'stroke-width':3,'stroke-dasharray':'7 5'},bl);
+  Tx(bl,BX+BW,270,'gpu_memory_utilization 0.9',{'text-anchor':'end','font-family':MONO,'font-size':20});
+  tagPill(bl,1085,306,'verify');
+  const wr=S('rect',{x:BX+2,y:152,height:76,fill:C.bar},svg),wL=Tx(svg,(BX+sx(wGB))/2,270,'weights',{'font-size':20});
+  const ar=S('rect',{x:sx(wGB),y:152,height:76,fill:hA},svg),aL=Tx(svg,sx(wGB+actGB)+8,306,'activations',{'text-anchor':'start','font-size':20});
+  const tgA=tagPill(svg,sx(wGB+actGB)+200,306,'illustrative');
+  const kv=[],cols=29,rows=3,kx0=sx(wGB+actGB)+10,step=(sx(budget)-10-kx0)/cols;
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){kv.push({g:kvSq(svg,20,hK),x:kx0+c*step+step/2,y:166+r*24,c});}
+  const kvL=Tx(svg,(kx0+sx(budget))/2,270,'KV cache',{'font-size':20,'font-weight':700});
+  const L1=Tx(svg,BX,370,'weights ≈ 1.54 B params × 2 B ≈ '+wGB.toFixed(1)+' GB',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  const tgW=tagPill(svg,BX+640,370,'verify');
+  const L2=Tx(svg,BX,415,'KV ≈ '+budget.toFixed(1)+' − '+wGB.toFixed(1)+' − '+actGB.toFixed(1)+' ≈ '+kvGB.toFixed(1)+' GB',{'text-anchor':'start','font-family':MONO,'font-size':22});
+  const L3=Tx(svg,BX,460,kvGB.toFixed(1)+' GB ÷ 28,672 B ≈ '+Math.round(tok/1000)+'k tokens',{'text-anchor':'start','font-family':MONO,'font-size':22,'font-weight':700});
+  const L4=Tx(svg,BX,505,'÷ 2,048 tokens / request ≈ '+req+' requests',{'text-anchor':'start','font-family':MONO,'font-size':22,'font-weight':700,fill:C.acc});
+  const dots='ABCDEF'.split('').map(l=>reqDot(svg,l));const more=Tx(svg,0,0,'…',{'font-size':30,'font-weight':700});
+  return function(t){
+    fade(fr,prog(t,200,900));fade(res,prog(t,1500,2300));fade(bl,prog(t,1200,2000));
+    const ww=prog(t,3200,4400);wr.setAttribute('width',((sx(wGB)-BX-2)*ww).toFixed(1));fade(wr,t>3200?1:0);
+    fade(wL,prog(t,4000,4600));const lw=prog(t,4200,5000);fade(L1,lw);fade(tgW,lw);
+    const aw=prog(t,5000,5800);ar.setAttribute('width',((sx(wGB+actGB)-sx(wGB))*aw).toFixed(1));fade(ar,t>5000?1:0);
+    const al=prog(t,5600,6300);fade(aL,al);fade(tgA,al);
+    kv.forEach(k=>{const s=6600+k.c*65,o=prog(t,s,s+300);place(k.g,k.x,k.y,lerp(.4,1,o),o);});
+    fade(kvL,prog(t,8000,8600));fade(L2,prog(t,8200,8800));fade(L3,prog(t,9000,9800));
+    dots.forEach((d,i)=>{const s=10200+i*220,p=prog(t,s,s+700),tx=kx0+40+i*70;place(d,lerp(1230,tx,p),lerp(420,190,p),1,p);});
+    place(more,kx0+40+6*70-10,190,1,prog(t,11600,12000));fade(L4,prog(t,11800,12500));
+  };}});
+
+})(window.VLLMDeck);
+</script>
+
+<script data-act="3">
+/* ============ ACT 3 · Inside vLLM ============ */
+(function(D){
+'use strict';
+const U='\u2423';
+/* 3.1 */
+D.register({act:3,num:1,id:'a3s1',title:'One request, end to end',
+desc:'Request A carries the prompt "Explain KV cache in one sentence" from a client as an HTTP POST to /v1/chat/completions. It enters the vLLM API server, moves to the engine core, and reaches the GPU running Qwen2.5-1.5B-Instruct. Output tokens t1, t2, t3 and more then stream back to the client one at a time.',
+steps:[2500,3000,3000,4000],
+build(svg,K){const {C,S,Tx,chip,place,fade,reqDot,arrow,box,hatch,prog,lerp,along,MONO}=K;
+  const hz=hatch(svg,'a3s1-h','#eceef1',C.paper,10);
+  box(svg,470,110,790,350,{dash:'10 8',stroke:C.line,fill:'none',rx:22});
+  Tx(svg,496,140,'vLLM',{'text-anchor':'start','font-weight':700,'font-size':24});
+  box(svg,30,230,170,140,{rx:18});Tx(svg,115,395,'client',{fill:C.muted});
+  box(svg,500,230,180,140);Tx(svg,590,285,'API');Tx(svg,590,315,'server');
+  box(svg,760,230,200,140);Tx(svg,860,285,'engine');Tx(svg,860,315,'core');
+  const gpu=box(svg,1040,230,200,140,{fill:hz});
+  Tx(svg,1140,256,'GPU',{'font-weight':700,'font-size':26});
+  Tx(svg,1110,398,'Qwen2.5-',{'font-family':MONO,'font-size':20});Tx(svg,1110,424,'1.5B-Instruct',{'font-family':MONO,'font-size':20});
+  Tx(svg,345,246,'POST',{'font-family':MONO,'font-size':20,fill:C.muted});
+  Tx(svg,345,272,'/v1/chat/completions',{'font-family':MONO,'font-size':20});
+  arrow(svg,200,300,500,300,{color:C.line});arrow(svg,680,300,760,300,{color:C.line});arrow(svg,960,300,1040,300,{color:C.line});
+  const a1=arrow(svg,200,300,500,300,{color:C.acc,w:4,p:0}),a2=arrow(svg,680,300,760,300,{color:C.acc,w:4,p:0}),a3=arrow(svg,960,300,1040,300,{color:C.acc,w:4,p:0});
+  const back=S('g',{},svg);
+  S('line',{x1:1225,y1:370,x2:1225,y2:500,stroke:C.muted,'stroke-width':2.5,'stroke-dasharray':'8 6'},back);
+  arrow(back,1225,500,285,500,{color:C.muted,w:2.5,dash:'8 6'});
+  Tx(back,715,528,'stream',{fill:C.muted,'font-size':20});
+  const xs=[58,116,174,232],ret=['t1','t2','t3','…'].map(l=>chip(svg,l,{fs:20,h:40,w:52,stroke:C.acc,sw:2.5}));
+  const bubble=chip(svg,'Explain KV cache in one sentence',{fs:22});
+  const dot=reqDot(svg,'A');
+  return function(t){
+    const b1=prog(t,200,1300),b2=prog(t,2600,3500);
+    place(bubble,lerp(240,115,b2),lerp(165,300,b2),lerp(0.7,1,b1)*lerp(1,0.08,b2),b1*(1-b2));
+    const d0=prog(t,900,1700),m1=prog(t,3300,5300),m2=prog(t,5600,7000),m3=prog(t,7100,8400);
+    let x=lerp(115,590,m1);if(m2>0)x=lerp(590,860,m2);if(m3>0)x=lerp(860,1140,m3);
+    place(dot,x,308,lerp(0.4,1,d0),d0);
+    a1.set(K.clamp((x-200)/300),C.acc);a2.set(m2,C.acc);a3.set(m3,C.acc);
+    const hot=t>=8400;gpu.setAttribute('stroke',hot?C.acc:C.ink);gpu.setAttribute('stroke-width',hot?4:2);
+    fade(back,prog(t,8500,9000));
+    ret.forEach((c,i)=>{const s0=8700+i*600,q=prog(t,s0,s0+1900);const p=along([[1225,370],[1225,500],[xs[i],500]],q);place(c,p.x,p.y,1,t>s0?1:0);});
+  };}});
+
+
+/* 3.2 */
+D.register({act:3,num:2,id:'a3s2',title:'API server to engine core',
+desc:'Two processes: the API server and the engine core, joined by an IPC channel (ZMQ, verify). A POST /v1/chat/completions body arrives with messages, temperature 0.7 and stream true. The API server applies the chat template and tokenizes, producing prompt_token_ids. The ids and sampling params are packed into request A, which crosses the channel to the engine core and joins the scheduler\'s waiting queue behind B and C, while D and E are running.',
+steps:[3000,3000,3500,3000],
+build(svg,K){const {C,S,Tx,chip,place,fade,reqDot,tagPill,box,arrow,prog,lerp,along,MONO}=K;
+  box(svg,40,60,500,470,{rx:20});Tx(svg,68,92,'API server',{'text-anchor':'start','font-weight':700,'font-size':24});
+  Tx(svg,515,92,'process 1',{'text-anchor':'end','font-size':20,fill:C.muted});
+  box(svg,740,60,500,470,{rx:20});Tx(svg,768,92,'engine core',{'text-anchor':'start','font-weight':700,'font-size':24});
+  Tx(svg,1215,92,'process 2',{'text-anchor':'end','font-size':20,fill:C.muted});
+  const pipe=S('rect',{x:540,y:445,width:200,height:40,fill:C.paper,stroke:C.muted,'stroke-width':2,'stroke-dasharray':'7 5'},svg);
+  Tx(svg,640,420,'IPC · ZMQ',{'font-family':MONO,'font-size':20});tagPill(svg,640,512,'verify');
+  const card=S('g',{},svg);box(card,70,115,440,150,{rx:10,stroke:C.muted});
+  const lines=['POST /v1/chat/completions','"messages": [ … ]','"temperature": 0.7','"stream": true'].map((l,i)=>Tx(card,90,142+i*32,l,{'text-anchor':'start','font-family':MONO,'font-size':20,'font-weight':i?400:700}));
+  const ar=arrow(svg,290,270,290,334,{color:C.ink,w:3,p:0});
+  const arL=Tx(svg,306,300,'template + tokenize',{'text-anchor':'start','font-size':20});
+  const minis=[];for(let i=0;i<12;i++){const g=chip(svg,'',{w:26,h:16,sw:2});minis.push(g);}
+  const idsL=Tx(svg,290,388,'prompt_token_ids',{'font-family':MONO,'font-size':20});
+  const dot=reqDot(svg,'A');const dotL=Tx(svg,300,465,'ids + params',{'text-anchor':'end','font-family':MONO,'font-size':20});
+  box(svg,770,115,440,56,{rx:12});Tx(svg,990,143,'scheduler',{'font-weight':600});
+  Tx(svg,770,222,'waiting',{'text-anchor':'start','font-size':20,'font-weight':600});
+  Tx(svg,770,332,'running',{'text-anchor':'start','font-size':20,'font-weight':600});
+  const sx=i=>818+i*70,slot=[];
+  [270,380].forEach(y=>{for(let i=0;i<6;i++)slot.push(S('rect',{x:sx(i)-28,y:y-28,width:56,height:56,rx:12,fill:'none',stroke:C.line,'stroke-width':2,'stroke-dasharray':'5 4'},svg));});
+  [['B',0,270],['C',1,270],['D',0,380],['E',1,380]].forEach(([l,i,y])=>{const d=reqDot(svg,l);place(d,sx(i),y);d.querySelector('circle').setAttribute('fill',C.bar);});
+  box(svg,1010,440,200,60,{rx:12,stroke:C.muted});Tx(svg,1110,470,'model runner',{'font-size':20});
+  const target=slot[2];
+  return function(t){
+    const c=prog(t,200,1200);card.setAttribute('transform','translate('+lerp(-40,0,c).toFixed(1)+' 0)');fade(card,c);
+    lines.forEach((l,i)=>fade(l,prog(t,700+i*350,1200+i*350)));
+    ar.set(prog(t,3200,3900));fade(arL,prog(t,3500,4100));
+    const pk=prog(t,6200,7400);
+    minis.forEach((g,i)=>{const o=prog(t,3800+i*120,4200+i*120),x0=92+i*33;place(g,lerp(x0,420,pk),lerp(360,465,pk),lerp(1,.3,pk),o*(1-prog(t,7000,7400)));});
+    fade(idsL,prog(t,4800,5400)*(1-pk));
+    const a=prog(t,7000,7600),m1=prog(t,7800,9400),m2=prog(t,9600,11200);
+    let p={x:lerp(420,740,m1),y:465};if(m2>0)p=along([[740,465],[958,465],[958,270]],m2);
+    place(dot,p.x,p.y,lerp(.4,1,a),a);fade(dotL,a*(1-prog(t,7800,8200)));
+    pipe.setAttribute('stroke',m1>0&&m2<1?C.acc:C.muted);pipe.setAttribute('stroke-width',m1>0&&m2<1?3:2);
+    const land=prog(t,11000,11500);target.setAttribute('stroke',land>0.5?C.acc:C.line);target.setAttribute('stroke-width',land>0.5?3:2);
+  };}});
+
+/* 3.3 */
+D.register({act:3,num:3,id:'a3s3',title:'The engine step loop',
+desc:'A loop of four stations: schedule, execute on the GPU, sample, update. A marker runs the loop three times while a step counter goes from 1 to 3. Beside it, three running requests grow by one token per step: request A starts with a prefill of its prompt and then gains The, KV, cache (illustrative); B and C gain one token each step. On step 3, C samples <|im_end|>, so it finishes and leaves the running set.',
+steps:[4000,3000,3000,2500],
+build(svg,K){const {C,S,Tx,chip,place,fade,reqDot,tagPill,box,hatch,prog,lerp,MONO}=K;
+  const hP=hatch(svg,'a3s3-p',C.acc,C.accSoft,7);
+  const CX=330,CY=300,R=185;
+  S('circle',{cx:CX,cy:CY,r:R,fill:'none',stroke:C.line,'stroke-width':3,'stroke-dasharray':'10 8'},svg);
+  const st=[['schedule',0],['execute',1],['sample',2],['update',3]].map(([l,j])=>{const a=-Math.PI/2+j*Math.PI/2,x=CX+R*Math.cos(a),y=CY+R*Math.sin(a);
+    const r=box(svg,x-78,y-28,156,56,{rx:14});Tx(svg,x,y,l,{'font-weight':600});return r;});
+  Tx(svg,CX,CY-34,'step',{'font-size':22,fill:C.muted});const ctr=Tx(svg,CX,CY+14,'0',{'font-family':MONO,'font-size':52,'font-weight':700});
+  const gpuL=Tx(svg,CX+R,CY+46,'GPU',{'font-family':MONO,'font-size':20,fill:C.muted});
+  const mk=S('circle',{r:12,fill:C.acc,stroke:C.ink,'stroke-width':2},svg);
+  Tx(svg,640,110,'running',{'text-anchor':'start','font-weight':700,'font-size':22});
+  tagPill(svg,1150,110,'illustrative');
+  const RY=[190,300,410];['A','B','C'].forEach((l,r)=>place(reqDot(svg,l),660,RY[r]));
+  const pre=S('g',{},svg);S('rect',{x:700,y:RY[0]-20,width:110,height:40,rx:8,fill:hP,stroke:C.acc,'stroke-width':2},pre);Tx(pre,755,RY[0]+1,'prefill',{'font-family':MONO,'font-size':20,'font-weight':700});
+  [1,2].forEach(r=>place(chip(svg,'…',{dash:'6 5',color:C.muted}),724,RY[r]));
+  const labA=['The',U+'KV',U+'cache'],toks=[[],[],[]];
+  labA.forEach((l,k)=>{toks[0].push(chip(svg,l,{stroke:C.acc,sw:2.5}));});
+  const ax=[];{let x=822;toks[0].forEach(c=>{ax.push(x+c.w/2);x+=c.w+8;});}
+  [1,2].forEach(r=>{for(let k=0;k<3;k++){const c=(r===2&&k===2)?chip(svg,'<|im_end|>',{dash:'7 5',color:C.muted,fs:20,h:40}):chip(svg,'',{w:52,h:30,fill:C.acc});toks[r].push(c);}});
+  const bx=k=>790+k*62;
+  const done=S('g',{},svg);Tx(done,1180,RY[2],'✓ finished',{'text-anchor':'end','font-size':22,'font-weight':700,fill:C.acc});
+  const LS=[0,4000,7000],LL=[4000,3000,3000];
+  return function(t){
+    let k=-1;for(let i=0;i<3;i++)if(t>=LS[i])k=i;
+    const inLoop=t<10000,frac=inLoop?K.clamp((t-LS[k])/LL[k]):0,a=-Math.PI/2+2*Math.PI*frac;
+    mk.setAttribute('cx',(CX+R*Math.cos(a)).toFixed(1));mk.setAttribute('cy',(CY+R*Math.sin(a)).toFixed(1));fade(mk,prog(t,0,400)*(1-prog(t,10000,10400)));
+    st.forEach((r,j)=>{const on=inLoop&&t>200&&Math.abs(frac-j*.25)<.09;r.setAttribute('stroke',on?C.acc:C.ink);r.setAttribute('stroke-width',on?4:2);});
+    fade(gpuL,inLoop&&Math.abs(frac-.25)<.09&&t>200?1:0.35);
+    ctr.textContent=String(t<200?0:Math.min(3,k+1));
+    fade(pre,prog(t,LS[0]+.25*LL[0],LS[0]+.25*LL[0]+500));
+    for(let r=0;r<3;r++)for(let q=0;q<3;q++){const s=LS[q]+.5*LL[q]+r*120,o=prog(t,s,s+400);
+      const c=toks[r][q];if(r===0)place(c,ax[q],RY[0],1,o);else{const x=(r===2&&q===2)?bx(2)+48:bx(q);place(c,x,RY[r],1,o);}}
+    const f=prog(t,10300,11000);
+    fade(done,prog(t,10800,11500));
+    toks[2].forEach(c=>c.setAttribute('opacity',(parseFloat(c.getAttribute('opacity'))*(1-.7*f)).toFixed(3)));
+  };}});
+
+/* 3.4 */
+D.register({act:3,num:4,id:'a3s4',title:'Detokenize and stream',
+desc:'Token ids (illustrative) leave the engine core one by one and cross to the API server. Its detokenizer turns each id into text: The, KV, cache, and so on (illustrative). Each piece is wrapped in a server-sent event line, data: ..., and flies to the client, where the reply text grows. A final data: [DONE] closes the stream. A timeline below marks each arrival: the gap before the first is the time to first token, TTFT, and the gap between arrivals is the time per output token, TPOT (illustrative shape).',
+steps:[3500,5000,4000],
+build(svg,K){const {C,S,Tx,chip,badge,place,fade,tagPill,box,prog,lerp,MONO}=K;
+  box(svg,40,60,340,320,{rx:20});Tx(svg,66,92,'client',{'text-anchor':'start','font-weight':700,'font-size':24});
+  box(svg,470,60,340,320,{rx:20});Tx(svg,496,92,'API server',{'text-anchor':'start','font-weight':700,'font-size':24});
+  box(svg,900,60,340,320,{rx:20});Tx(svg,926,92,'engine core',{'text-anchor':'start','font-weight':700,'font-size':24});
+  box(svg,520,140,240,70,{rx:12,stroke:C.muted});Tx(svg,640,175,'detokenize',{'font-weight':600});
+  tagPill(svg,1070,340,'illustrative');
+  box(svg,64,120,292,90,{rx:10,stroke:C.muted});
+  const reply=Tx(svg,80,165,'',{'text-anchor':'start','font-family':MONO,'font-size':24});
+  const ids=['785','730','6500','…'],pieces=['The',U+'KV',U+'cache','…'],app=['The',' KV',' cache',' …'];
+  const S0=[600,4200,6400,8200],DONE=10800;
+  const bd=ids.map(v=>badge(svg,v)),pc=pieces.map(p=>chip(svg,p,{fs:20,h:38}));
+  const cards=pieces.map(p=>{const g=S('g',{},svg);const txt='data: …"'+p.replace(U,' ')+'"';const w=K.mw(txt,20)+24;
+    S('rect',{x:-w/2,y:-18,width:w,height:36,rx:6,fill:C.paper,stroke:C.acc,'stroke-width':2},g);Tx(g,0,1,txt,{'font-family':MONO,'font-size':20});return g;});
+  const dn=S('g',{},svg);{const txt='data: [DONE]',w=K.mw(txt,20)+24;S('rect',{x:-w/2,y:-18,width:w,height:36,rx:6,fill:C.paper,stroke:C.ink,'stroke-width':2,'stroke-dasharray':'6 4'},dn);Tx(dn,0,1,txt,{'font-family':MONO,'font-size':20});}
+  const doneL=Tx(svg,210,300,'data: [DONE]',{'font-family':MONO,'font-size':20,fill:C.muted});
+  /* timeline */
+  const TX0=120,TW=1040,tx=t=>TX0+t/12500*TW,TY=470;
+  K.arrow(svg,TX0,TY,TX0+TW+20,TY,{color:C.muted,w:2});Tx(svg,TX0+TW+20,TY+28,'time',{'text-anchor':'end','font-size':20,fill:C.muted});
+  S('line',{x1:TX0,x2:TX0,y1:TY-16,y2:TY+16,stroke:C.ink,'stroke-width':3},svg);Tx(svg,TX0,TY+34,'send',{'font-size':20});
+  const arr=S0.map(s=>s+2900);
+  const ticks=arr.map(a=>S('line',{x1:tx(a),x2:tx(a),y1:TY-16,y2:TY+16,stroke:C.acc,'stroke-width':4},svg));
+  const br=(x1,x2,y,l)=>{const g=S('g',{},svg);S('path',{d:'M'+x1+' '+(y+10)+' V'+y+' H'+x2+' V'+(y+10),fill:'none',stroke:C.ink,'stroke-width':2},g);Tx(g,(x1+x2)/2,y-16,l,{'font-family':MONO,'font-size':20,'font-weight':700});return g;};
+  const ttft=br(tx(0),tx(arr[0]),TY-34,'TTFT'),tpot=br(tx(arr[0]),tx(arr[1]),TY-34,'TPOT');
+  tagPill(svg,1000,TY-44,'illustrative shape');
+  return function(t){let n=0;
+    S0.forEach((s,i)=>{const a=prog(t,s,s+300),f=prog(t,s+300,s+1300),cv=prog(t,s+1300,s+1700),c=prog(t,s+1700,s+2900);
+      place(bd[i],lerp(1070,640,f),lerp(250,175,f),1,a*(1-cv));
+      place(pc[i],640,lerp(175,265,cv),1,cv*(1-prog(t,s+1700,s+1900)));
+      place(cards[i],lerp(640,210,c),lerp(265,255,c),1,t>s+1700?1-prog(t,s+2700,s+2900):0);
+      if(t>=s+2900)n=i+1;fade(ticks[i],t>=s+2900?1:0);});
+    reply.textContent=app.slice(0,n).join('');
+    const d=prog(t,DONE,DONE+1200);place(dn,lerp(640,210,d),lerp(265,300,d),1,t>DONE?1-prog(t,DONE+1100,DONE+1200):0);
+    fade(doneL,prog(t,DONE+1100,DONE+1300));
+    fade(ttft,prog(t,arr[0],arr[0]+500));fade(tpot,prog(t,arr[1],arr[1]+500));
+  };}});
+
+/* 3.5 */
+D.register({act:3,num:5,id:'a3s5',title:'Temperature, top-p, then sample',
+desc:'The request sets temperature 0.7 and top_p 0.8. Four candidates with the illustrative logits from scene 1.4 start at softmax(z): 61, 31, 6 and 2 percent. Dividing by T = 0.7 sharpens them to 71, 26, 3 and 0 percent. Top-p keeps the smallest set whose sum reaches 80 percent: The and A, cumulative 97 percent; KV and In are cut. Renormalized, The is 73 percent and A 27 percent. A random draw r = 0.42 (illustrative) lands in the The segment, so The is sampled. With T = 0 the pick would be argmax.',
+steps:[3000,3000,3500,3500],
+build(svg,K){const {C,S,Tx,chip,place,fade,tagPill,hatch,box,prog,lerp,MONO}=K;
+  const hX=hatch(svg,'a3s5-x',C.line,C.paper,7),hA=hatch(svg,'a3s5-a',C.acc,C.accSoft,7);
+  const card=S('g',{},svg);box(card,370,18,540,44,{rx:10,stroke:C.muted});Tx(card,640,41,'"temperature": 0.7   "top_p": 0.8',{'font-family':MONO,'font-size':22});
+  const names=['The','A','KV','In'],z=[6.2,5.5,3.9,2.7],ys=[150,220,290,360],BX=280,BW=560;
+  const sm=(T)=>{const e=z.map(v=>Math.exp(v/T)),s=e.reduce((a,b)=>a+b,0);return e.map(v=>v/s);};
+  const p1=sm(1),pT=sm(0.7);const cum=[];pT.reduce((a,v,i)=>(cum[i]=a+v),0);
+  let kk=cum.findIndex(c=>c>=0.8)+1;const keep=names.map((_,i)=>i<kk);const ks=pT.slice(0,kk).reduce((a,b)=>a+b,0);
+  const pR=pT.map((v,i)=>keep[i]?v/ks:0);const pct=v=>Math.round(v*100)+'%';
+  const chips=names.map(n=>chip(svg,n));const bars=[],vals=[];
+  names.forEach((n,i)=>{place(chips[i],200,ys[i]);bars.push(S('rect',{x:BX,y:ys[i]-16,height:32,rx:4,fill:C.bar},svg));
+    vals.push(Tx(svg,0,ys[i]+1,'',{'text-anchor':'start','font-family':MONO,'font-size':22}));});
+  const H=['p = softmax(z)','p = softmax(z / 0.7)','keep top p until Σ ≥ 0.8','renormalize'].map(h=>Tx(svg,BX,100,h,{'text-anchor':'start','font-family':MONO,'font-size':22,'font-weight':700}));
+  const tg=tagPill(svg,1150,100,'illustrative');
+  const cumL=[0,1].map(i=>Tx(svg,1000,ys[i]+1,'Σ '+pct(cum[i]),{'font-family':MONO,'font-size':22}));
+  const cut=S('g',{},svg);S('line',{x1:150,x2:1120,y1:(ys[kk-1]+ys[kk])/2,y2:(ys[kk-1]+ys[kk])/2,stroke:C.acc,'stroke-width':3,'stroke-dasharray':'9 6'},cut);
+  Tx(cut,1150,(ys[kk-1]+ys[kk])/2,'✂',{'font-size':28,fill:C.acc});
+  /* sample */
+  const SY=470,seg=[];let x=BX;pR.forEach((v,i)=>{if(v>0){seg.push(S('rect',{x,y:SY-22,width:v*BW,height:44,fill:i===0?C.acc:hA,stroke:C.ink,'stroke-width':2},svg));
+    seg.push(Tx(svg,x+v*BW/2,SY+1,names[i],{'font-family':MONO,'font-size':22,'font-weight':700,fill:i===0?C.white:C.ink}));}x+=v*BW;});
+  const segG=seg;const ptr=S('polygon',{points:'0,0 -12,-22 12,-22',fill:C.ink},svg);const rL=Tx(svg,0,SY-60,'r = 0.42',{'font-family':MONO,'font-size':22});
+  const tg2=tagPill(svg,1000,SY-60,'illustrative');
+  const greedy=Tx(svg,1000,SY+2,'T = 0 → argmax',{'font-family':MONO,'font-size':22,fill:C.muted});
+  const check=Tx(svg,130,ys[0],'✓',{fill:C.acc,'font-size':32,'font-weight':700});
+  return function(t){
+    const g=prog(t,400,1800),m1=prog(t,3200,5000),m2=prog(t,7800,9200),cx=prog(t,6600,7400);
+    const hs=[prog(t,0,500)*(1-prog(t,3000,3400)),prog(t,3000,3400)*(1-prog(t,6000,6400)),prog(t,6000,6400)*(1-prog(t,7800,8200)),prog(t,7800,8200)];
+    H.forEach((h,i)=>fade(h,hs[i]));fade(tg,prog(t,0,500));
+    names.forEach((n,i)=>{let p=lerp(p1[i],pT[i],m1);p=lerp(p,keep[i]?pR[i]:pT[i],m2);const L=p*BW*g;
+      bars[i].setAttribute('width',L.toFixed(1));const isCut=!keep[i]&&cx>0.5;bars[i].setAttribute('fill',isCut?hX:C.bar);
+      vals[i].setAttribute('x',(BX+L+12).toFixed(1));vals[i].textContent=isCut?'✗':pct(p);fade(vals[i],g);
+      chips[i].r.setAttribute('stroke-dasharray',isCut?'6 5':'');chips[i].setAttribute('opacity',isCut?'0.45':'1');});
+    cumL.forEach((c,i)=>fade(c,prog(t,6200+i*300,6600+i*300)*(1-m2)));fade(cut,cx);
+    const sb=prog(t,9600,10200);segG.forEach(e=>fade(e,sb));
+    let r=0.42;const sp=prog(t,10200,12000,true);if(sp<1)r=0.5+0.45*Math.sin(sp*Math.PI*5)*(1-sp)+(0.42-0.5)*sp;
+    const px=BX+r*BW;ptr.setAttribute('transform','translate('+px.toFixed(1)+' '+(SY-24)+')');fade(ptr,sb);
+    rL.setAttribute('x',px.toFixed(1));fade(rL,prog(t,11800,12200));fade(tg2,prog(t,11800,12200));
+    fade(greedy,prog(t,12200,12800));
+    const ok=prog(t,12000,12500);fade(check,ok);chips[0].r.setAttribute('stroke',ok>0.5?C.acc:C.ink);chips[0].r.setAttribute('stroke-width',ok>0.5?4:2);
+  };}});
+})(window.VLLMDeck);
+</script>
+
+<script data-act="4">
+/* ============ ACT 4 · PagedAttention ============ */
+(function(D){
+'use strict';
+const {C,S,Tx,Mx,chip,badge,place,fade,reqDot,tagPill,hatch,hatch2,box,arrow,vec,row,along,prog,lerp,clamp,anim,kvSq,curve,card,bracket,mw}=D.kit;
+const fmt=n=>n.toLocaleString('en-US');
+
+/* 4.1 */
+D.register({act:4,num:1,id:'a4s1',title:'KV lives in 16-token blocks',
+desc:'Three empty blocks, each a 4 by 4 grid of 16 token slots (block_size 16, verify). Request A writes KV for 40 tokens, filling slots as the counter climbs to n = 40. It needs ⌈40 / 16⌉ = 3 blocks, and the last block keeps 3 × 16 − 40 = 8 free slots.',
+steps:[2500,5000,3000],
+build(svg){const A=anim(),hK=hatch(svg,'a4s1-k',C.ink,C.paper,7);
+  const BX=[230,470,710],BY=120,CS=36,GP=4,W=4*CS+3*GP;
+  Mx(svg,620,40,'block_size = 16');tagPill(svg,800,40,'verify');
+  BX.forEach((bx,b)=>{const g=S('g',{},svg);box(g,bx-10,BY-10,W+20,W+20,{rx:10,sw:3});Mx(g,bx+W/2,BY+W+36,'block '+b,{'font-size':20,fill:C.muted});A(g,200+b*250,800+b*250);});
+  const cells=[];BX.forEach(bx=>{for(let i=0;i<16;i++)cells.push(S('rect',{x:bx+(i%4)*(CS+GP),y:BY+Math.floor(i/4)*(CS+GP),width:CS,height:CS,rx:4,fill:C.paper,stroke:C.line,'stroke-width':1.5},svg));});
+  place(reqDot(svg,'A'),130,BY+W/2);
+  const nL=Mx(svg,1070,190,'n = 0',{'font-size':40,'font-weight':700});
+  A(Mx(svg,640,420,'blocks = ⌈n / 16⌉ = ⌈40 / 16⌉ = 3'),7700,8400);
+  A(Mx(svg,640,470,'free = 3 × 16 − 40 = 8',{fill:C.acc,'font-weight':700}),8500,9200);
+  A.fn(t=>{const n=Math.round(40*prog(t,2600,7300,true));nL.textContent='n = '+n;
+    cells.forEach((c,i)=>{const b=Math.floor(i/16),f=i<n,fr=i>=40&&t>8500;fade(c,prog(t,200+b*250,800+b*250));
+      c.setAttribute('fill',f?hK:C.paper);c.setAttribute('stroke',f?C.ink:(fr?C.acc:C.line));c.setAttribute('stroke-width',f||fr?2:1.5);c.setAttribute('stroke-dasharray',fr?'4 3':'');});});
+  return A.run;}});
+
+/* 4.2 */
+D.register({act:4,num:2,id:'a4s2',title:'A block table maps blocks',
+desc:'Request A has logical blocks L0, L1 and L2. Its block table maps them to scattered physical blocks in a GPU pool of 24: 0 → #7, 1 → #2, 2 → #15. Request B then gets its own table: 0 → #4, 1 → #11. Physical blocks need not be next to each other.',
+steps:[3000,3500,3500],
+build(svg){const A=anim(),hA=hatch(svg,'a4s2-a',C.acc,C.accSoft,7),hB=hatch2(svg,'a4s2-b',C.ink,C.paper,7);
+  const px=i=>740+(i%6)*72,py=i=>130+Math.floor(i/6)*72;const CG=S('g',{},svg);
+  A(Tx(svg,740,96,'GPU block pool',{'text-anchor':'start','font-weight':700}),200,700);
+  const pool=[];for(let i=0;i<24;i++){const g=S('g',{},svg);g.r=S('rect',{x:px(i),y:py(i),width:60,height:60,rx:6,fill:C.paper,stroke:C.ink,'stroke-width':2},g);
+    Mx(g,px(i)+30,py(i)+32,'#'+i,{'font-size':20,fill:C.muted});pool.push(A(g,300+i*30,700+i*30));}
+  const own=(i,l,fill)=>{const g=S('g',{},svg);S('circle',{cx:px(i)+52,cy:py(i)+8,r:13,fill:C.ink},g);Tx(g,px(i)+52,py(i)+9,l,{fill:C.white,'font-size':20,'font-weight':700});return g;};
+  A(Tx(svg,60,96,'logical',{'text-anchor':'start','font-weight':700}),200,700);
+  const logical=(l,y,n,a)=>{const g=S('g',{},svg);place(reqDot(g,l),60,y);for(let k=0;k<n;k++){box(g,100+k*78,y-32,64,64,{rx:6});Mx(g,132+k*78,y+1,'L'+k,{'font-size':20});}A(g,a,a+600);};
+  logical('A',170,3,600);
+  box(svg,380,120,260,340,{rx:14,stroke:C.muted});A(Tx(svg,510,96,'block table',{'font-weight':700}),2400,3000);
+  const maps=[['A',0,7,175,hA],['A',1,2,220,hA],['A',2,15,265,hA],['B',0,4,355,hB],['B',1,11,400,hB]];
+  maps.forEach(([l,k,i,y,fill],j)=>{const s=j<3?3200+j*700:7000+(j-3)*800;
+    A(Mx(svg,510,y,l+'  '+k+' → #'+i),s,s+400);
+    const c=curve(CG,610,y,px(i),py(i)+30,{color:l==='A'?C.acc:C.ink});A.dr(c,s+300,s+900);
+    A(own(i,l),s+800,s+1100);
+    A.fn(t=>{const on=t>=s+850;pool[i].r.setAttribute('fill',on?fill:C.paper);});});
+  logical('B',420,2,6600);
+  return A.run;}});
+
+/* 4.3 */
+D.register({act:4,num:3,id:'a4s3',title:'Reserve upfront vs page',
+desc:'Top: contiguous allocation reserves 2,048 slots for each of A, B and C (illustrative), but they use 600, 1,500 and 300. Used is 2,400 of 6,144 slots, 39 percent; the rest is reserved but idle. Bottom: paged allocation grows each request in 16-token blocks, so waste is at most 15 slots each: 8 + 4 + 4 = 16 slots in total.',
+steps:[3500,3000,4000],
+build(svg){const A=anim(),hW=hatch(svg,'a4s3-w',C.line,C.paper,8);
+  const pb=S('pattern',{id:'a4s3-b',patternUnits:'userSpaceOnUse',width:900*16/2048,height:40},D.kit.defs(svg));
+  S('rect',{width:900*16/2048,height:40,fill:C.accSoft},pb);S('line',{x1:0,y1:0,x2:0,y2:40,stroke:C.acc,'stroke-width':1.4},pb);
+  const X0=200,W=900,sc=n=>n/2048*W,R=[['A',600],['B',1500],['C',300]];
+  A(Tx(svg,60,60,'contiguous',{'text-anchor':'start','font-weight':700}),100,600);A(tagPill(svg,1195,60,'illustrative'),100,600);
+  A(Mx(svg,X0+W,60,'2,048 each',{'text-anchor':'end','font-size':20,fill:C.muted}),300,900);
+  R.forEach(([l,n],i)=>{const y=110+i*52,g=S('g',{},svg);place(reqDot(g,l),150,y);
+    S('rect',{x:X0,y:y-17,width:W,height:34,rx:4,fill:hW,stroke:C.ink,'stroke-width':2},g);A(g,200+i*300,700+i*300);
+    const u=S('rect',{x:X0,y:y-17,height:34,rx:4,fill:C.bar},svg);A.tw(u,'width',0,sc(n),1200+i*300,2100+i*300);
+    A(Mx(svg,X0+sc(n)+12,y+1,fmt(n),{'text-anchor':'start','font-size':20,'font-weight':700}),2000+i*300,2400+i*300);});
+  A(Mx(svg,640,275,'used = 2,400 / 6,144 = '+Math.round(2400/6144*100)+'%'),3800,4600);
+  A(Tx(svg,60,330,'paged',{'text-anchor':'start','font-weight':700}),6600,7100);
+  const waste=R.map(([l,n])=>Math.ceil(n/16)*16-n);
+  R.forEach(([l,n],i)=>{const y=380+i*52;
+    const d=reqDot(svg,l);place(d,150,y,1,0);A(d,6800+i*300,7200+i*300);
+    const b=S('rect',{x:X0,y:y-17,height:34,rx:4,fill:'url(#a4s3-b)',stroke:C.acc,'stroke-width':2},svg);A.tw(b,'width',0,sc(Math.ceil(n/16)*16),7000+i*400,8000+i*400);
+    A(Mx(svg,X0+sc(Math.ceil(n/16)*16)+12,y+1,'+'+waste[i],{'text-anchor':'start','font-size':20,'font-weight':700,fill:C.acc}),8000+i*400,8400+i*400);});
+  A(Mx(svg,640,535,'waste = '+waste.join(' + ')+' = '+waste.reduce((a,b)=>a+b,0)+' slots',{fill:C.acc,'font-weight':700}),9300,10000);
+  return A.run;}});
+
+/* 4.4 */
+D.register({act:4,num:4,id:'a4s4',title:'Allocate blocks on demand',
+desc:'Request A holds 3 blocks at n = 45 tokens. Decoding fills block 2 to 16 of 16 at n = 48. Token 49 needs a new block, so one block moves from the free pool, which drops from 6 to 5, and blocks = ⌈n / 16⌉ becomes 4. Decoding continues to n = 52.',
+steps:[2500,3500,3500],
+build(svg){const A=anim(),hK=hatch(svg,'a4s4-k',C.ink,C.paper,7);
+  const SX=[210,350,490,630],SY=280,BS=110;
+  place(reqDot(svg,'A'),110,SY);
+  const fills=[],frames=[];
+  SX.forEach((x,b)=>{const f=S('rect',{x:x-BS/2,y:SY+BS/2,width:BS,height:0,fill:hK},svg);fills.push(f);
+    const fr=S('rect',{x:x-BS/2,y:SY-BS/2,width:BS,height:BS,rx:8,fill:'none',stroke:C.ink,'stroke-width':3},svg);frames.push(fr);
+    if(b<3)Mx(svg,x,SY+BS/2+28,'b'+b,{'font-size':20,fill:C.muted});});
+  const b3L=Mx(svg,SX[3],SY+BS/2+28,'b3',{'font-size':20,fill:C.acc,'font-weight':700});
+  const pX=i=>930+(i%3)*90,pY=i=>200+Math.floor(i/3)*90;
+  const pool=[];for(let i=1;i<6;i++)pool.push(S('rect',{x:pX(i)-35,y:pY(i)-35,width:70,height:70,rx:8,fill:C.paper,stroke:C.ink,'stroke-width':2,'stroke-dasharray':'6 4'},svg));
+  const freeL=Mx(svg,1020,130,'free = 6',{'font-weight':700});
+  const nL=Mx(svg,420,100,'',{'font-size':28,'font-weight':700});
+  const tNew=t=>Math.min(52,45+Math.max(0,Math.floor((t-2600)/800)));
+  A.fn(t=>{const n=tNew(t),m=prog(t,5000,5800);nL.textContent='n = '+n+'    blocks = ⌈n/16⌉ = '+Math.ceil(n/16);
+    freeL.textContent='free = '+(m>0.5?5:6);
+    const x=lerp(pX(0),SX[3],m),y=lerp(pY(0),SY,m),s=lerp(70,BS,m);
+    frames[3].setAttribute('x',x-s/2);frames[3].setAttribute('y',y-s/2);frames[3].setAttribute('width',s);frames[3].setAttribute('height',s);
+    frames[3].setAttribute('stroke-dasharray',m<1?'6 4':'');frames[3].setAttribute('stroke',m>0?C.acc:C.ink);fade(b3L,prog(t,5600,6000));
+    fills.forEach((f,b)=>{const fr=clamp((n-16*b)/16),bs=b===3?s:BS,bx=b===3?x:SX[b],by=b===3?y:SY;
+      f.setAttribute('x',bx-bs/2);f.setAttribute('width',bs);f.setAttribute('height',(bs*fr).toFixed(1));f.setAttribute('y',(by+bs/2-bs*fr).toFixed(1));});});
+  A(Mx(svg,420,470,'49 > 3 × 16 → take 1 free block',{fill:C.acc,'font-size':22}),5400,6100);
+  return A.run;}});
+
+/* 4.5 */
+D.register({act:4,num:5,id:'a4s5',title:'Finished requests free blocks',
+desc:'A pool of 12 blocks owned by requests A, B and C, with 3 free. C samples <|im_end|> and finishes; its 3 blocks are released and the free count goes from 3 to 6. A new request D arrives and takes 2 of the freed blocks, leaving 4 free.',
+steps:[3500,3500,3500],
+build(svg){const A=anim(),hA=hatch(svg,'a4s5-a',C.acc,C.accSoft,7),hO=hatch2(svg,'a4s5-o',C.ink,C.paper,7);
+  const own=['A','A','B','C','B','C','A',null,'C',null,'B',null];
+  const bx=i=>150+(i%6)*118,by=i=>200+Math.floor(i/6)*118;
+  const cells=own.map((o,i)=>{const r=S('rect',{x:bx(i),y:by(i),width:92,height:92,rx:8,fill:o?hO:C.paper,stroke:C.ink,'stroke-width':2,'stroke-dasharray':o?'':'6 4'},svg);
+    const l=Tx(svg,bx(i)+46,by(i)+47,o||'',{'font-size':30,'font-weight':700,fill:C.ink});const bg=S('rect',{x:bx(i)+30,y:by(i)+30,width:32,height:34,rx:6,fill:C.paper},svg);svg.appendChild(l);
+    return {r,l,bg,o};});
+  cells.forEach(c=>{if(!c.o)fade(c.bg,0);});
+  const RY={A:150,B:230,C:310,D:430};['A','B','C'].forEach(l=>place(reqDot(svg,l),940,RY[l]));
+  const dD=reqDot(svg,'D');
+  const eos=chip(svg,'<|im_end|>',{dash:'7 5',color:C.muted,fs:20,h:40});place(eos,1090,RY.C);
+  const ok=Mx(svg,1220,RY.C,'✓',{'font-size':30,fill:C.acc});
+  const freeL=Mx(svg,500,110,'',{'font-weight':700,'font-size':28});
+  const Ci=[3,5,8],Di=[3,5];
+  A(eos,800,1400);A(ok,2200,2700);
+  A.fn(t=>{const fr=prog(t,3800,4800),tk=prog(t,8000,8800);
+    Ci.forEach(i=>{const c=cells[i];const taken=Di.includes(i)&&tk>0.5;
+      c.l.textContent=taken?'D':'C';fade(c.l,taken?1:1-fr);fade(c.bg,taken?1:1-fr);
+      c.r.setAttribute('fill',taken?hA:(fr>0.5?C.paper:hO));c.r.setAttribute('stroke-dasharray',fr>0.5&&!taken?'6 4':'');c.r.setAttribute('stroke',fr>0.5&&!taken?C.acc:C.ink);});
+    freeL.textContent='free = '+(tk>0.5?4:fr>0.5?6:3);
+    place(dD,lerp(1230,940,prog(t,7100,7800)),RY.D,1,prog(t,7000,7400));});
+  return A.run;}});
+
+/* 4.6 */
+D.register({act:4,num:6,id:'a4s6',title:'Block size, by the numbers',
+desc:'One block holds 16 tokens, each 28,672 bytes of KV: 16 × 28,672 B = 458,752 B = 448 KiB. With about 17.52 GB of KV memory from scene 2.6 (illustrative GPU), the pool holds 17.52 GB ÷ 458,752 B ≈ 38,190 blocks.',
+steps:[3000,3000,3500],
+build(svg){const A=anim(),hK=hatch(svg,'a4s6-k',C.ink,C.paper,7);
+  const g=S('g',{},svg);for(let i=0;i<16;i++)place(kvSq(g,36,hK),150+(i%4)*42,140+Math.floor(i/4)*42);
+  box(g,122,112,184,184,{rx:10,fill:'none',sw:3});A(g,200,900);
+  Mx(svg,214,320,'16 tokens',{'font-size':20,fill:C.muted});
+  A(Mx(svg,360,150,'16 × 28,672 B',{'text-anchor':'start','font-size':30}),1200,1900);
+  A(Mx(svg,360,200,'= 458,752 B',{'text-anchor':'start','font-size':30}),2000,2700);
+  A(Mx(svg,360,250,'= 448 KiB / block',{'text-anchor':'start','font-size':30,'font-weight':700,fill:C.acc}),3200,3900);
+  const blocks=Math.floor(17.52e9/458752);
+  A(Mx(svg,360,360,'17.52 GB ÷ 458,752 B',{'text-anchor':'start','font-size':28}),6100,6800);
+  A(Mx(svg,360,410,'≈ '+fmt(blocks)+' blocks',{'text-anchor':'start','font-size':28,'font-weight':700}),6900,7600);
+  A(tagPill(svg,900,410,'illustrative'),6900,7600);
+  const grid=S('g',{},svg);for(let i=0;i<120;i++){const r=S('rect',{x:360+(i%40)*21,y:455+Math.floor(i/40)*21,width:17,height:17,rx:2,fill:hK,stroke:C.ink,'stroke-width':1},grid);A(r,7700+i*12,7900+i*12);}
+  return A.run;}});
+})(window.VLLMDeck);
+</script>
+
+<script data-act="5">
+/* ============ ACT 5 · Continuous batching ============ */
+(function(D){
+'use strict';
+const {C,S,Tx,Mx,chip,badge,place,fade,reqDot,tagPill,hatch,hatch2,box,arrow,vec,row,along,prog,lerp,clamp,anim,kvSq,curve,card,bracket,mw}=D.kit;
+function gridBase(svg,A){const X0=300,CW=60;for(let c=0;c<12;c++)Mx(svg,X0+c*CW,80,String(c+1),{'font-size':20,fill:C.muted});
+  Mx(svg,X0-60,80,'step',{'font-size':20,fill:C.muted,'text-anchor':'end'});return {X0,CW,ry:r=>140+r*70};}
+function slotDot(p,x,y,l,fill){const g=S('g',{},p);S('circle',{cx:x,cy:y,r:21,fill:fill||C.acc,stroke:C.ink,'stroke-width':2},g);Tx(g,x,y+1,l,{fill:C.white,'font-size':20,'font-weight':700});return g;}
+function idle(p,x,y,f){return S('rect',{x:x-21,y:y-21,width:42,height:42,rx:8,fill:f,stroke:C.muted,'stroke-width':1.5,'stroke-dasharray':'4 3'},p);}
+
+/* 5.1 */
+D.register({act:5,num:1,id:'a5s1',title:'Static batching wastes slots',
+desc:'A static batch of A, B, C and D runs 12 steps. A needs 4 steps, B 7, C 10 and D 12, but every slot stays reserved until D ends. The finished slots sit idle: 8 + 5 + 2 = 15 of 48, 31 percent. Request E waits in the queue the whole time.',
+steps:[5000,2500,2500],
+build(svg){const A=anim(),hI=hatch(svg,'a5s1-i',C.line,C.paper,7),G=gridBase(svg,A),L=[4,7,10,12];
+  ['A','B','C','D'].forEach((l,r)=>{place(reqDot(svg,l),G.X0-70,G.ry(r));
+    for(let c=0;c<12;c++){const x=G.X0+c*G.CW,y=G.ry(r),e=c<L[r]?slotDot(svg,x,y,l):idle(svg,x,y,hI);A(e,300+c*380,600+c*380);}});
+  const q=reqDot(svg,'E');place(q,1120,G.ry(0));A(Mx(svg,1120,G.ry(0)+44,'waiting',{'font-size':20,fill:C.muted}),400,900);
+  A(bracket(svg,G.X0-21,G.X0+11*G.CW+21,G.ry(3)+50,'',{down:true}),5000,5500);
+  A(Mx(svg,640,470,'idle = 8 + 5 + 2 = 15 / 48 = '+Math.round(15/48*100)+'%',{'font-weight':700,fill:C.acc}),5300,6100);
+  A(Mx(svg,1120,G.ry(1)+10,'E → step 13',{'font-size':20,'font-weight':700,fill:C.acc}),7600,8300);
+  return A.run;}});
+
+/* 5.2 */
+D.register({act:5,num:2,id:'a5s2',title:'Schedule at every step',
+desc:'Iteration-level scheduling. When A finishes after step 4, E joins in step 5; when B finishes after step 7, F joins; when C finishes after step 10, G joins. Every slot does work in every step: idle = 0 of 48.',
+steps:[3500,3500,2500],
+build(svg){const A=anim(),G=gridBase(svg,A);
+  const rows=[[['A',4],['E',8]],[['B',7],['F',5]],[['C',10],['G',2]],[['D',12]]];
+  const rt=c=>300+c*560;
+  rows.forEach((segs,r)=>{place(reqDot(svg,segs[0][0]),G.X0-70,G.ry(r));let c=0;
+    segs.forEach(([l,n],k)=>{for(let j=0;j<n;j++,c++){const e=slotDot(svg,G.X0+c*G.CW,G.ry(r),l,k?C.bar:C.acc);A(e,rt(c),rt(c)+300);}});});
+  [['E',0,4],['F',1,7],['G',2,10]].forEach(([l,r,c],i)=>{const d=reqDot(svg,l);d.querySelector('circle').setAttribute('fill',C.bar);
+    A.mv(d,[[1130,G.ry(i)],[G.X0+c*G.CW,G.ry(r)]],rt(c)-500,rt(c),{out:[rt(c),rt(c)+50]});});
+  A(Mx(svg,640,470,'idle = 0 / 48',{'font-weight':700,fill:C.acc,'font-size':28}),7200,7900);
+  return A.run;}});
+
+/* 5.3 */
+D.register({act:5,num:3,id:'a5s3',title:'A token budget per step',
+desc:'One engine step has a token budget, max_num_batched_tokens (verify), here 16 (illustrative). Five running requests A to E each add 1 decode token. New request F has a 30-token prompt; 11 of its tokens fill the rest of the budget: 5 + 11 = 16. F has 30 − 11 = 19 tokens left for later steps.',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hP=hatch(svg,'a5s3-p',C.acc,C.accSoft,7);
+  A(Mx(svg,190,60,'max_num_batched_tokens = 16',{'text-anchor':'start'}),100,700);
+  A(tagPill(svg,640,60,'verify'),100,700);A(tagPill(svg,760,60,'illustrative'),100,700);
+  const SX=i=>220+i*55,SY=290;
+  for(let i=0;i<16;i++)A(S('rect',{x:SX(i)-24,y:SY-24,width:48,height:48,rx:8,fill:C.paper,stroke:C.ink,'stroke-width':2,'stroke-dasharray':'5 4'},svg),300+i*40,600+i*40);
+  bracket(svg,SX(0)-24,SX(15)+24,SY-44,'');
+  'ABCDE'.split('').forEach((l,i)=>{const x=220+i*70;place(reqDot(svg,l),x,150);
+    const c=chip(svg,'',{w:40,h:22,fill:C.acc});A.mv(c,[[x,180],[SX(i),SY]],1400+i*250,2300+i*250,{hide:true});});
+  place(reqDot(svg,'F'),160,470);
+  const F=[];for(let j=0;j<30;j++){const c=chip(svg,'',{w:26,h:18,fill:hP,stroke:C.acc});F.push(c);place(c,210+j*31,470);}
+  F.forEach((c,j)=>{if(j<11)A.mv(c,[[210+j*31,470],[SX(5+j),SY]],3400+j*200,4300+j*200);});
+  A(Mx(svg,1180,215,'5 + 11 = 16',{'text-anchor':'end','font-weight':700,'font-size':26}),7000,7600);
+  A(Mx(svg,1180,520,'F: 30 − 11 = 19 left',{'text-anchor':'end','font-size':20,fill:C.acc}),7600,8300);
+  A(Mx(svg,370,SY+48,'decode',{'font-size':20,fill:C.muted}),2400,3000);A(Mx(svg,780,SY+48,'prefill chunk',{'font-size':20,fill:C.muted}),6300,6900);
+  return A.run;}});
+
+/* 5.4 */
+D.register({act:5,num:4,id:'a5s4',title:'Prefill and decode share steps',
+desc:'Two GPU timelines (illustrative shape). Separate: a big prefill step for a new request stalls decoding, leaving a gap in request A\'s token stream. Mixed: each step carries decode tokens plus a slice of the prefill, so A gets a token every step.',
+steps:[3500,3500,3000],
+build(svg){const A=anim(),hP=hatch(svg,'a5s4-p',C.acc,C.accSoft,7);
+  A(tagPill(svg,1130,40,'illustrative shape'),100,600);
+  const lane=(y,l)=>{Tx(svg,60,y,l,{'text-anchor':'start','font-weight':700,'font-size':22});S('line',{x1:200,x2:1220,y1:y+55,y2:y+55,stroke:C.muted,'stroke-width':2},svg);};
+  lane(130,'separate');lane(340,'mixed');
+  let x=200;const sep=[['d',90],['d',90],['P',300],['d',90],['d',90],['d',90]],tsep=[];
+  sep.forEach(([k,w],i)=>{const r=S('rect',{x:x+4,y:k==='P'?92:122,width:w-8,height:k==='P'?76:46,rx:8,fill:k==='P'?hP:C.acc,stroke:C.ink,'stroke-width':2},svg);
+    const s=300+i*500;A(r,s,s+300);if(k==='P')A(Mx(svg,x+w/2,130,'prefill',{'font-weight':700}),s+200,s+500);
+    if(k==='d'){const tk=S('line',{x1:x+w-4,x2:x+w-4,y1:178,y2:200,stroke:C.ink,'stroke-width':4},svg);A(tk,s+300,s+400);tsep.push(x+w-4);}x+=w;});
+  A(bracket(svg,tsep[1],tsep[2],212,'gap',{down:true,color:C.acc}),3300,3800);
+  x=200;for(let i=0;i<8;i++){const w=120,s=3800+i*380;
+    const d=S('rect',{x:x+4,y:302,width:w-8,height:34,rx:6,fill:C.acc,stroke:C.ink,'stroke-width':2},svg);A(d,s,s+300);
+    if(i<4){const p=S('rect',{x:x+4,y:340,width:w-8,height:40,rx:6,fill:hP,stroke:C.ink,'stroke-width':2},svg);A(p,s,s+300);}
+    const tk=S('line',{x1:x+w-4,x2:x+w-4,y1:386,y2:408,stroke:C.ink,'stroke-width':4},svg);A(tk,s+300,s+400);x+=w;}
+  A(Mx(svg,440,440,'decode + prefill slice',{'font-size':20,fill:C.muted}),5000,5600);
+  A(Mx(svg,640,505,'A: one token every step',{'font-weight':700,fill:C.acc}),7300,8000);
+  return A.run;}});
+
+/* 5.5 */
+D.register({act:5,num:5,id:'a5s5',title:'Chunked prefill splits prompts',
+desc:'A 40-token prompt meets a budget of 16 tokens per step with 4 running decodes (illustrative). Each step has room for a chunk of 16 − 4 = 12 prompt tokens, so the prompt takes ⌈40 / 12⌉ = 4 steps: 12, 12, 12 and 4. Chunked prefill is on by default in the V1 engine (verify).',
+steps:[3000,4500,2500],
+build(svg){const A=anim(),hP=hatch(svg,'a5s5-p',C.acc,C.accSoft,7);
+  A(Mx(svg,640,40,'chunk = 16 − 4 = 12'),200,800);A(tagPill(svg,920,40,'illustrative'),200,800);A(tagPill(svg,1060,40,'verify'),200,800);
+  const P=[];for(let j=0;j<40;j++){const c=chip(svg,'',{w:20,h:18,fill:hP,stroke:C.acc});place(c,240+j*21,95);P.push(c);A(c,300+j*20,500+j*20);}
+  const SX=i=>310+i*44,SY=k=>175+k*78;
+  for(let k=0;k<4;k++){Mx(svg,230,SY(k),'step '+(k+1),{'text-anchor':'end','font-size':20});
+    for(let i=0;i<16;i++){A(S('rect',{x:SX(i)-19,y:SY(k)-19,width:38,height:38,rx:6,fill:C.paper,stroke:C.line,'stroke-width':1.5},svg),1200+k*200,1600+k*200);}
+    for(let i=0;i<4;i++){const c=chip(svg,'',{w:30,h:20,fill:C.acc});place(c,SX(i),SY(k),1,0);A(c,2000+k*200,2400+k*200);}}
+  P.forEach(c=>svg.appendChild(c));
+  const tgt=j=>{const k=Math.floor(j/12),i=4+j%12;return [SX(i),SY(k)];};
+  P.forEach((c,j)=>{const k=Math.floor(j/12);const s=3200+k*1050+(j%12)*45;A.mv(c,[[240+j*21,95],tgt(j)],s,s+600);});
+  A(Mx(svg,1080,SY(0),'12',{'font-weight':700,fill:C.acc}),3800,4200);A(Mx(svg,1080,SY(1),'12',{'font-weight':700,fill:C.acc}),4900,5300);
+  A(Mx(svg,1080,SY(2),'12',{'font-weight':700,fill:C.acc}),5900,6300);A(Mx(svg,1080,SY(3),'4',{'font-weight':700,fill:C.acc}),6900,7300);
+  A(Mx(svg,640,505,'steps = ⌈40 / 12⌉ = 4',{'font-weight':700,'font-size':26}),7700,8400);
+  return A.run;}});
+
+/* 5.6 */
+D.register({act:5,num:6,id:'a5s6',title:'Throughput versus latency',
+desc:'A chart of batch size against two curves (illustrative shape). Throughput rises fast and then flattens. Latency per token stays low and then climbs. A marker sweeps right along both curves; past the knee, extra batch adds latency for little throughput.',
+steps:[3000,3000,3500],
+build(svg){const A=anim();
+  const X0=180,Y0=470,W=860,H=360,px=b=>X0+b*W,thr=b=>1-Math.exp(-4.5*b),lat=b=>0.12+0.85*b*b;
+  S('line',{x1:X0,y1:Y0,x2:X0+W+20,y2:Y0,stroke:C.ink,'stroke-width':2},svg);S('line',{x1:X0,y1:Y0,x2:X0,y2:Y0-H-20,stroke:C.ink,'stroke-width':2},svg);
+  Tx(svg,X0+W+20,Y0+30,'batch size →',{'text-anchor':'end','font-size':20});
+  A(tagPill(svg,1130,40,'illustrative shape'),100,600);
+  const path=(f)=>{let d='';for(let i=0;i<=60;i++){const b=i/60;d+=(i?'L':'M')+px(b).toFixed(1)+' '+(Y0-f(b)*H).toFixed(1)+' ';}return d;};
+  const p1=S('path',{d:path(thr),fill:'none',stroke:C.acc,'stroke-width':4,pathLength:1,'stroke-dasharray':'1 1','stroke-dashoffset':1},svg);
+  const p2=S('path',{d:path(lat),fill:'none',stroke:C.ink,'stroke-width':4,pathLength:1,'stroke-dasharray':'1 1','stroke-dashoffset':1},svg);
+  const p2d=S('path',{d:path(lat),fill:'none',stroke:C.paper,'stroke-width':2,'stroke-dasharray':'8 8'},svg);
+  A.dr(p1,300,2600);A.dr(p2,3200,5600);A(p2d,5400,5800);
+  A(Mx(svg,px(0.62),Y0-thr(0.62)*H-30,'throughput',{fill:C.acc,'font-weight':700}),1800,2400);
+  A(Mx(svg,px(0.74),Y0-lat(0.74)*H+60,'latency / token',{'font-weight':700}),4800,5400);
+  const m1=S('circle',{r:11,fill:C.acc,stroke:C.ink,'stroke-width':2},svg),m2=S('rect',{width:20,height:20,x:-10,y:-10,fill:C.ink},svg);
+  const kn=S('g',{},svg);S('line',{x1:px(0.45),x2:px(0.45),y1:Y0,y2:Y0-H,stroke:C.muted,'stroke-width':2,'stroke-dasharray':'6 5'},kn);Mx(kn,px(0.45),Y0-H-14,'knee',{'font-size':20});
+  A(kn,8200,8800);
+  A.fn(t=>{const b=prog(t,6200,8600);const o=prog(t,6000,6300);
+    m1.setAttribute('cx',px(b));m1.setAttribute('cy',Y0-thr(b)*H);fade(m1,o);
+    m2.setAttribute('transform','translate('+px(b).toFixed(1)+' '+(Y0-lat(b)*H).toFixed(1)+')');fade(m2,o);});
+  return A.run;}});
+})(window.VLLMDeck);
+</script>
+
+<script data-act="6">
+/* ============ ACT 6 · Prefix caching ============ */
+(function(D){
+'use strict';
+const {C,S,Tx,Mx,chip,badge,place,fade,reqDot,tagPill,hatch,hatch2,box,arrow,vec,row,along,prog,lerp,clamp,anim,kvSq,curve,card,bracket,mw}=D.kit;
+function blk(p,x,y,l,o){o=o||{};const g=S('g',{},p);g.r=box(g,x-40,y-40,80,80,{rx:8,fill:o.fill||C.paper,stroke:o.stroke||C.ink,sw:o.sw||2,dash:o.dash});g.t=Mx(g,x,y+1,l,{'font-size':20,'font-weight':700});return g;}
+
+/* 6.1 */
+D.register({act:6,num:1,id:'a6s1',title:'Shared prefix, shared blocks',
+desc:'Requests A and B start with the same system prompt, filling two full blocks, then differ in the user question. A maps its blocks to physical #3, #4 and #1. B maps its two system blocks to the same #3 and #4, whose reference count goes from 1 to 2; only its own question gets a new block, #6. Sharing saves 2 × 448 KiB = 896 KiB.',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hS=hatch(svg,'a6s1-s',C.ink,C.paper,7),hA=hatch(svg,'a6s1-a',C.acc,C.accSoft,7);
+  const px=i=>200+i*125,PY=400,CG=S('g',{},svg);
+  const pool=[];for(let i=0;i<8;i++){const g=blk(svg,px(i),PY,'#'+i);g.t.setAttribute('fill',C.muted);g.t.setAttribute('font-weight',400);pool.push(g);A(g,100+i*40,400+i*40);}
+  const rowR=(l,x0,q,a)=>{const g=S('g',{},svg);place(reqDot(g,l),x0-70,140);blk(g,x0,140,'sys',{fill:hS});blk(g,x0+100,140,'sys',{fill:hS});blk(g,x0+200,140,q,{fill:hA});A(g,a,a+600);};
+  rowR('A',170,'qA',800);rowR('B',830,'qB',3200);
+  const link=(x,i,a,c)=>{const e=curve(CG,x,180,px(i),PY-40,{vertical:true,color:c,w:3});A.dr(e,a,a+700);};
+  link(170,3,1500,C.ink);link(270,4,1700,C.ink);link(370,1,1900,C.acc);
+  link(830,3,3900,C.ink);link(930,4,4100,C.ink);link(1030,6,4300,C.acc);
+  [3,4].forEach(i=>{const r=Mx(svg,px(i),PY+62,'',{'font-size':20,'font-weight':700,fill:C.acc});A.fn(t=>{r.textContent=t<2200?'':t<4800?'ref 1':'ref 2';});});
+  A(Mx(svg,640,510,'shared: 2 blocks  ·  2 × 448 KiB = 896 KiB saved',{fill:C.acc,'font-weight':700}),7000,7800);
+  return A.run;}});
+
+/* 6.2 */
+D.register({act:6,num:2,id:'a6s2',title:'Each full block gets a hash',
+desc:'A prompt fills three full blocks and one partial block. Each full block gets a hash that chains the previous one: h0 = H(∅, b0), h1 = H(h0, b1), h2 = H(h1, b2). The partial block gets no hash. A lookup table maps h0, h1 and h2 to physical blocks #3, #8 and #11 (verify).',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hK=hatch(svg,'a6s2-k',C.ink,C.paper,7);
+  const xs=[150,390,630,870];
+  xs.forEach((x,i)=>{const g=blk(svg,x,130,'b'+i,{fill:i<3?hK:C.paper,dash:i<3?null:'6 4'});A(g,200+i*300,700+i*300);});
+  A(Mx(svg,870,196,'partial',{'font-size':20,fill:C.muted}),1400,1900);
+  const H=['h0 = H(∅, b0)','h1 = H(h0, b1)','h2 = H(h1, b2)'];
+  H.forEach((h,i)=>{const g=S('g',{},svg);box(g,xs[i]-100,250,200,52,{rx:10,stroke:C.acc,sw:2.5});Mx(g,xs[i],277,h,{'font-size':20});
+    const a=arrow(g,xs[i],172,xs[i],246,{color:C.ink,w:2.5,head:11});A(g,3200+i*900,3800+i*900);
+    if(i){const c=arrow(svg,xs[i-1]+100,276,xs[i]-102,276,{color:C.acc,w:3,head:12});A(c.g,3500+i*900,4000+i*900);}});
+  A(Mx(svg,870,277,'✗ no hash',{'font-size':22,'font-weight':700}),5800,6400);
+  const tb=card(svg,880,330,300,['hash → block','h0 → #3','h1 → #8','h2 → #11'],{bold:true});A(tb,6700,7400);
+  tb.lines.slice(1).forEach((l,i)=>A(l,7300+i*400,7700+i*400));
+  A(tagPill(svg,1030,520,'verify'),7000,7500);
+  [0,1,2].forEach(i=>{const e=curve(svg,xs[i],302,880,405+i*34,{color:C.muted,w:2});A.dr(e,7300+i*400,8000+i*400);});
+  return A.run;}});
+
+/* 6.3 */
+D.register({act:6,num:3,id:'a6s3',title:'A cache hit skips prefill',
+desc:'Request B arrives with a 40-token prompt. The lookup finds h0 and h1, so its first 32 tokens already have KV in the cache. Only 40 − 32 = 8 tokens need prefill. A bar of time to first token (illustrative shape) shrinks from the full prefill to the short one.',
+steps:[3000,3000,3500],
+build(svg){const A=anim(),hP=hatch(svg,'a6s3-p',C.acc,C.accSoft,7),hC=hatch2(svg,'a6s3-c',C.line,C.paper,7);
+  place(reqDot(svg,'B'),90,120);
+  const P=[];for(let j=0;j<40;j++){const c=chip(svg,'',{w:20,h:22,fill:hP,stroke:C.acc});place(c,150+j*24,120);P.push(c);A(c,200+j*25,400+j*25);}
+  [0,1].forEach(k=>{const g=S('g',{},svg);bracket(g,138+k*16*24,138+(k*16+15)*24+24,95,'h'+k+' ✓',{color:C.acc});A(g,3200+k*700,3700+k*700);});
+  A.fn(t=>{const c=t>4800;P.forEach((p,j)=>{if(j<32){p.r.setAttribute('fill',c?hC:hP);p.r.setAttribute('stroke',c?C.muted:C.acc);}});});
+  A(Mx(svg,640,200,'40 − 32 = 8 tokens to prefill',{'font-weight':700,fill:C.acc}),5000,5700);
+  A(tagPill(svg,1130,300,'illustrative shape'),6100,6600);
+  Tx(svg,150,345,'no cache',{'text-anchor':'start','font-size':20});Tx(svg,150,435,'cache hit',{'text-anchor':'start','font-size':20});
+  const b1=S('rect',{x:300,y:325,height:40,rx:6,fill:C.bar},svg),b2=S('rect',{x:300,y:415,height:40,rx:6,fill:C.acc},svg);
+  A.tw(b1,'width',0,800,6200,7600);A.tw(b2,'width',0,200,7400,8300);
+  A(Mx(svg,1112,345,'TTFT',{'text-anchor':'start','font-size':20,'font-weight':700}),7400,7800);A(Mx(svg,512,435,'TTFT',{'text-anchor':'start','font-size':20,'font-weight':700,fill:C.acc}),8200,8600);
+  return A.run;}});
+
+/* 6.4 */
+D.register({act:6,num:4,id:'a6s4',title:'Evict the least recently used',
+desc:'Four free blocks still hold cached KV, with last use at times 3, 9, 5 and 12 (illustrative) and no running owner. New request N needs 2 blocks. The two least recently used, times 3 and 5, lose their cached content and go to N; the blocks used at 9 and 12 keep their cache.',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hK=hatch(svg,'a6s4-k',C.ink,C.paper,7),hN=hatch(svg,'a6s4-n',C.acc,C.accSoft,7);
+  A(Tx(svg,640,70,'free, but still cached',{'font-weight':700}),100,600);A(tagPill(svg,1060,70,'illustrative'),100,600);
+  const T=[3,9,5,12],xs=[250,450,650,850],bl=T.map((tt,i)=>{const g=blk(svg,xs[i],220,'h',{fill:hK});A(g,200+i*250,700+i*250);
+    A(Mx(svg,xs[i],290,'used @'+tt,{'font-size':20}),600+i*250,1100+i*250);return g;});
+  A(Mx(svg,640,360,'ref = 0  →  evictable',{'font-size':22,fill:C.muted}),1800,2400);
+  const n=reqDot(svg,'N');A.mv(n,[[1180,220],[1060,220]],3100,3800,{hide:true});
+  A(Mx(svg,1080,290,'needs 2',{'font-size':20}),3600,4100);
+  A(Mx(svg,640,420,'oldest first: @3, @5',{'font-weight':700,fill:C.acc}),4200,4900);
+  [0,2].forEach((i,k)=>{const x=Mx(svg,xs[i]+30,190,'✗',{'font-size':28,'font-weight':700});A(x,5000+k*400,5400+k*400,{out:[6400,6800]});
+    A.fn(t=>{const on=t>6600;bl[i].r.setAttribute('fill',on?hN:hK);bl[i].t.textContent=on?'N':'h';});});
+  A(Mx(svg,640,480,'@9, @12 keep their cache',{'font-size':20,fill:C.muted}),7200,7800);
+  return A.run;}});
+
+/* 6.5 */
+D.register({act:6,num:5,id:'a6s5',title:'Multi-turn chat reuses history',
+desc:'Turn 1 is a system prompt of 14 tokens, question 1 of 6 and reply 1 of 14 (illustrative). Turn 2 resends all 34 tokens plus question 2 of 6, 40 in total. Blocks 0 and 1, the first 32 tokens, are full and already cached, so prefill covers only the last 8 tokens.',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hS=hatch(svg,'a6s5-s',C.ink,C.paper,7),hP=hatch(svg,'a6s5-p',C.acc,C.accSoft,7),hC=hatch2(svg,'a6s5-c',C.line,C.paper,7);
+  const U=22,X0=230,segs=[['system',14],['q1',6],['reply 1',14]];
+  A(tagPill(svg,1130,40,'illustrative'),100,600);
+  const bar=(y,list,a,fills)=>{let x=X0;list.forEach(([l,n],i)=>{const g=S('g',{},svg);S('rect',{x,y:y-26,width:n*U,height:52,rx:6,fill:fills[i],stroke:C.ink,'stroke-width':2},g);
+    Mx(g,x+n*U/2,y+1,l,{'font-size':20,'font-weight':700});A(g,a+i*500,a+i*500+400);x+=n*U;});};
+  Tx(svg,60,130,'turn 1',{'text-anchor':'start','font-weight':700});bar(130,segs,300,[hS,hP,hP]);
+  Tx(svg,60,300,'turn 2',{'text-anchor':'start','font-weight':700});
+  const all=[...segs,['q2',6]];bar(300,all,3200,[hS,hP,hP,hP]);
+  const ticks=[16,32];ticks.forEach((k,i)=>{const x=X0+k*U;const l=S('line',{x1:x,x2:x,y1:250,y2:350,stroke:C.acc,'stroke-width':3,'stroke-dasharray':'6 4'},svg);A(l,5000+i*300,5400+i*300);});
+  A(Mx(svg,X0+8*U,230,'block 0',{'font-size':20,fill:C.muted}),5000,5400);A(Mx(svg,X0+24*U,230,'block 1',{'font-size':20,fill:C.muted}),5300,5700);
+  const cov=S('rect',{x:X0,y:272,width:32*U,height:56,rx:6,fill:hC,stroke:C.muted,'stroke-width':2},svg);A(cov,6600,7200,{min:0});
+  A(Mx(svg,X0+16*U,300,'cache hit ✓',{'font-weight':700}),6900,7500);
+  A(bracket(svg,X0+32*U,X0+40*U,360,'prefill 8',{down:true,color:C.acc}),7600,8200);
+  A(Mx(svg,640,470,'hit = all full blocks of history',{'font-size':22,fill:C.acc,'font-weight':700}),8200,8900);
+  return A.run;}});
+})(window.VLLMDeck);
+</script>
+
+
+
+<script data-act="9">
+/* ============ ACT 9 · Quantization ============ */
+(function(D){
+'use strict';
+const {C,S,Tx,Mx,chip,badge,place,fade,reqDot,tagPill,hatch,hatch2,box,arrow,vec,row,along,prog,lerp,clamp,anim,kvSq,curve,card,bracket,mw}=D.kit;
+const fmt=n=>n.toLocaleString('en-US');
+
+/* 9.1 */
+D.register({act:9,num:1,id:'a9s1',title:'Fewer bytes per weight',
+desc:'Weight memory is parameters times bytes per weight, with 1.54 billion parameters (verify). At 16-bit, 2 bytes, it is 3.08 GB; at 8-bit, 1 byte, 1.54 GB; at 4-bit, half a byte, 0.77 GB, before scales and other overhead.',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hA=hatch(svg,'a9s1-a',C.acc,C.accSoft,7);
+  A(Mx(svg,640,60,'GB = 1.54 B params × bytes / weight'),200,900);A(tagPill(svg,1110,60,'verify'),200,900);
+  const R=[['16-bit',2],['8-bit',1],['4-bit',0.5]],X0=330,W=760;
+  R.forEach(([l,b],i)=>{const y=170+i*110,v=1.54*b;
+    const cells=S('g',{},svg);for(let k=0;k<16;k++){S('rect',{x:110+(k%4)*16,y:y-30+Math.floor(k/4)*16,width:Math.max(3,12*b/2),height:12,fill:i?C.acc:C.bar},cells);}A(cells,400+i*1200,900+i*1200);
+    Mx(svg,X0-20,y-16,l,{'text-anchor':'end','font-weight':700});Mx(svg,X0-20,y+14,b+' B',{'text-anchor':'end','font-size':20,fill:C.muted});
+    const r=S('rect',{x:X0,y:y-24,height:48,rx:6,fill:i?hA:C.bar,stroke:C.ink,'stroke-width':2},svg);A.tw(r,'width',0,W*v/3.08,800+i*1200,1800+i*1200);
+    A(Mx(svg,X0+W*v/3.08+16,y,v.toFixed(2)+' GB',{'text-anchor':'start','font-weight':700}),1600+i*1200,2000+i*1200);});
+  A(Mx(svg,640,500,'+ scales & overhead',{'font-size':20,fill:C.muted}),7200,7800);
+  return A.run;}});
+
+/* 9.2 */
+D.register({act:9,num:2,id:'a9s2',title:'FP8 KV halves the cache',
+desc:'Storing KV at 8 bits (--kv-cache-dtype fp8, verify) changes the last term of the formula from 2 bytes to 1: 2 × 28 × 2 × 128 × 1 = 14,336 bytes per token. The same 17.52 GB of KV memory (illustrative) then holds about 1,222k tokens instead of 611k.',
+steps:[3000,3000,3500],
+build(svg){const A=anim(),hK=hatch(svg,'a9s2-k',C.ink,C.paper,7),hA=hatch(svg,'a9s2-a',C.acc,C.accSoft,7);
+  A(Mx(svg,640,80,'2 × 28 × 2 × 128 × 2 B = 28,672 B',{'font-size':28}),200,900);
+  const f2=Mx(svg,640,140,'2 × 28 × 2 × 128 × 1 B = 14,336 B',{'font-size':28,'font-weight':700,fill:C.acc});A(f2,1500,2200);
+  A(Mx(svg,640,190,'--kv-cache-dtype fp8',{'font-size':20}),2200,2800);A(tagPill(svg,880,190,'verify'),2200,2800);
+  const t1=Math.round(17.52e9/28672/1000),t2=Math.round(17.52e9/14336/1000);
+  Tx(svg,80,300,'16-bit',{'text-anchor':'start','font-weight':700});Tx(svg,80,400,'8-bit',{'text-anchor':'start','font-weight':700});
+  const s1=[];for(let i=0;i<12;i++){const k=kvSq(svg,40,hK);place(k,210+i*48,300,1,0);s1.push(k);A(k,3100+i*50,3400+i*50);}
+  for(let i=0;i<24;i++){const k=kvSq(svg,20,hA);place(k,200+i*24,400,1,0);A(k,4000+i*50,4300+i*50);}
+  A(Mx(svg,1180,300,'≈ '+fmt(t1)+'k tokens',{'text-anchor':'end','font-weight':700}),5400,6000);
+  A(Mx(svg,1180,400,'≈ '+fmt(t2)+'k tokens',{'text-anchor':'end','font-weight':700,fill:C.acc}),5800,6400);
+  A(Mx(svg,640,490,'17.52 GB ÷ bytes per token',{'font-size':20,fill:C.muted}),6600,7200);A(tagPill(svg,960,490,'illustrative'),6600,7200);
+  return A.run;}});
+
+/* 9.3 */
+D.register({act:9,num:3,id:'a9s3',title:'4-bit weights, one scale per group',
+desc:'A group of 128 weights (group size 128, illustrative) is stored as 128 four-bit codes plus one 16-bit scale. Bits per weight = 4 + 16 / 128 = 4.125. Methods such as AWQ and GPTQ choose the codes and scales to keep error low (verify).',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hA=hatch(svg,'a9s3-a',C.acc,C.accSoft,6);
+  A(Mx(svg,640,50,'group of 128 weights'),200,800);A(tagPill(svg,920,50,'illustrative'),200,800);
+  const cells=[];for(let i=0;i<64;i++){const r=S('rect',{x:100+(i%32)*34,y:100+Math.floor(i/32)*40,width:28,height:32,rx:3,fill:C.bar},svg);cells.push(r);A(r,300+i*15,500+i*15);}
+  A.fn(t=>{const q=prog(t,3200,4600);cells.forEach((r,i)=>{r.setAttribute('height',lerp(32,16,q).toFixed(1));r.setAttribute('fill',q>0.5?hA:C.bar);r.setAttribute('stroke',q>0.5?C.acc:'none');});});
+  A(Mx(svg,100,230,'128 × 4 bit codes',{'text-anchor':'start','font-weight':700}),4400,5000);
+  const sc=S('g',{},svg);box(sc,900,205,160,52,{rx:10,fill:C.bar});Mx(sc,980,232,'scale 16 bit',{'font-size':20,fill:C.white,'font-weight':700});A(sc,5000,5700);
+  A(Mx(svg,640,360,'bits / weight = 4 + 16 / 128 = '+(4+16/128).toFixed(3),{'font-size':30,'font-weight':700,fill:C.acc}),6700,7400);
+  A(Mx(svg,640,440,'AWQ · GPTQ pick codes & scales',{'font-size':22}),7600,8200);A(tagPill(svg,1000,440,'verify'),7600,8200);
+  return A.run;}});
+
+/* 9.4 */
+D.register({act:9,num:4,id:'a9s4',title:'Rounding to sixteen levels',
+desc:'Eight weights (illustrative values) on a number line with 16 evenly spaced levels, q from −8 to 7, times a scale s. Each weight snaps to its nearest level; the short gaps left behind are the rounding error. A weight is stored as w ≈ s · q.',
+steps:[3000,3000,3000],
+build(svg){const A=anim();
+  A(tagPill(svg,1150,40,'illustrative'),100,600);
+  const X0=140,W=1000,lv=i=>X0+(i+8)/15*W,Y=280;
+  S('line',{x1:X0-20,x2:X0+W+20,y1:Y,y2:Y,stroke:C.ink,'stroke-width':2},svg);
+  for(let i=-8;i<=7;i++){const l=S('line',{x1:lv(i),x2:lv(i),y1:Y-16,y2:Y+16,stroke:C.ink,'stroke-width':2},svg);A(l,300+(i+8)*60,500+(i+8)*60);
+    if(i%4===0||i===7||i===-8)A(Mx(svg,lv(i),Y+42,String(i),{'font-size':20}),300+(i+8)*60,500+(i+8)*60);}
+  A(Mx(svg,X0+W+20,Y+80,'q',{'text-anchor':'end','font-weight':700}),1200,1600);
+  const W8=[-6.6,-3.3,-1.2,0.4,1.7,3.6,5.2,6.4];
+  W8.forEach((w,k)=>{const x0=lerp(X0,X0+W,(w+8)/15),q=Math.round(w),x1=lv(q);
+    const d=S('circle',{r:12,fill:C.acc,stroke:C.ink,'stroke-width':2,cy:Y-70},svg);const e=S('line',{y1:Y-40,y2:Y-40,stroke:C.acc,'stroke-width':4},svg);
+    A.fn(t=>{const a=prog(t,3200+k*150,4400+k*150);d.setAttribute('cx',lerp(x0,x1,a).toFixed(1));d.setAttribute('cy',lerp(Y-70,Y,a).toFixed(1));fade(d,prog(t,1600+k*100,2000+k*100));
+      const ee=prog(t,6200,6800);e.setAttribute('x1',x0);e.setAttribute('x2',x1);fade(e,ee);});
+    const g=S('line',{x1:x0,x2:x0,y1:Y-90,y2:Y-50,stroke:C.muted,'stroke-width':2,'stroke-dasharray':'4 3'},svg);A(g,1600+k*100,2000+k*100);});
+  A(Mx(svg,640,450,'w ≈ s · q,   q ∈ {−8 … 7}',{'font-size':28,'font-weight':700}),6800,7500);
+  A(Mx(svg,640,500,'gap = rounding error',{'font-size':20,fill:C.acc}),7400,8000);
+  return A.run;}});
+
+/* 9.5 */
+D.register({act:9,num:5,id:'a9s5',title:'Same GPU, more tokens',
+desc:'Two ways to fill the same 21.6 GB budget (illustrative GPU). 16-bit weights, 3.08 GB, plus 1 GB of activations leave 17.52 GB of 16-bit KV: about 611k tokens. 4-bit weights, about 0.77 GB (verify, excluding overhead), plus 1 GB leave 19.83 GB of 8-bit KV: about 1,383k tokens.',
+steps:[3000,3500,3000],
+build(svg){const A=anim(),hK=hatch(svg,'a9s5-k',C.ink,C.paper,7),hA=hatch(svg,'a9s5-a',C.acc,C.accSoft,7),hX=hatch2(svg,'a9s5-x',C.muted,C.faint,6);
+  A(Mx(svg,640,50,'budget 21.6 GB'),100,700);A(tagPill(svg,850,50,'illustrative'),100,700);
+  const X0=200,W=900,sx=g=>g/21.6*W;
+  const rowB=(y,l,w,kvB,a)=>{const kv=21.6-w-1.0,tok=kv*1e9/kvB;Tx(svg,60,y,l,{'text-anchor':'start','font-weight':700});
+    const r1=S('rect',{x:X0,y:y-30,height:60,fill:C.bar},svg),r2=S('rect',{x:X0+sx(w),y:y-30,height:60,fill:hX},svg),r3=S('rect',{x:X0+sx(w+1),y:y-30,height:60,fill:kvB===28672?hK:hA,stroke:C.ink,'stroke-width':1.5},svg);
+    A.tw(r1,'width',0,sx(w),a,a+700);A.tw(r2,'width',0,sx(1),a+700,a+1100);A.tw(r3,'width',0,sx(kv),a+1100,a+2000);
+    A(Mx(svg,X0+sx(w)/2,y+50,w.toFixed(2)+' GB',{'font-size':20}),a+600,a+900);
+    A(Mx(svg,X0+sx(w+1)+sx(kv)/2,y+1,'KV '+kv.toFixed(2)+' GB',{'font-weight':700,'font-size':22}),a+1800,a+2200);
+    A(Mx(svg,X0+W,y+50,'≈ '+fmt(Math.round(tok/1000))+'k tokens',{'text-anchor':'end','font-weight':700,fill:kvB===28672?C.ink:C.acc}),a+2200,a+2700);};
+  rowB(180,'16-bit W',3.08,28672,500);rowB(370,'4-bit W',0.77,14336,3500);
+  Tx(svg,60,205,'16-bit KV',{'text-anchor':'start','font-size':20,fill:C.muted});Tx(svg,60,395,'8-bit KV',{'text-anchor':'start','font-size':20,fill:C.muted});
+  A(tagPill(svg,X0+sx(0.77)/2,450,'verify'),4200,4600);
+  A(Mx(svg,640,510,'weights + activations + KV = 21.6 GB',{'font-size':20,fill:C.muted}),7000,7600);
+  return A.run;}});
+})(window.VLLMDeck);
+</script>
+
+
+<script data-act="11">
+/* ============ ACT 11 · Deploy and observe vLLM ============ */
+(function(D){
+'use strict';
+const {C,S,Tx,Mx,chip,badge,place,fade,reqDot,tagPill,hatch,hatch2,box,arrow,vec,row,along,prog,lerp,clamp,anim,kvSq,curve,card,bracket,mw}=D.kit;
+
+/* 11.1 */
+D.register({act:11,num:1,id:'a11s1',title:'One command to serve',
+desc:'A terminal card: vllm serve Qwen/Qwen2.5-1.5B-Instruct with --max-model-len 8192 and --gpu-memory-utilization 0.9 (example values). Start-up then runs in stages: load weights, profile memory, allocate KV blocks, capture CUDA graphs, and the server is ready on port 8000 (stage order and default port: verify).',
+steps:[3000,4500,2500],
+build(svg){const A=anim();
+  const cmd=card(svg,80,60,1120,['$ vllm serve Qwen/Qwen2.5-1.5B-Instruct','    --max-model-len 8192','    --gpu-memory-utilization 0.9'],{fs:22,bold:true});
+  A(cmd,100,600);cmd.lines.forEach((l,i)=>A(l,400+i*700,800+i*700));
+  const st=['load weights','profile memory','allocate KV','capture graphs','ready :8000'],X=i=>150+i*245;
+  st.forEach((s,i)=>{const g=S('g',{},svg);box(g,X(i)-105,280,210,80,{rx:14,fill:i===4?C.acc:C.paper,stroke:i===4?C.ink:C.ink});Tx(g,X(i),320,s,{'font-weight':700,'font-size':21,fill:i===4?C.white:C.ink});
+    A(g,3200+i*850,3700+i*850);if(i)A(arrow(svg,X(i-1)+107,320,X(i)-109,320,{color:C.ink,w:2.5,head:10}).g,3100+i*850,3400+i*850);});
+  A(tagPill(svg,640,410,'verify'),6800,7300);
+  const dot=reqDot(svg,'A');A.mv(dot,[[1240,470],[X(4),470]],7800,8800,{hide:true});
+  A(Mx(svg,X(4)-60,470,'requests welcome →',{'text-anchor':'end','font-size':20,fill:C.muted}),8600,9200);
+  return A.run;}});
+
+/* 11.2 */
+D.register({act:11,num:2,id:'a11s2',title:'Call it like OpenAI',
+desc:'A Python client uses the OpenAI SDK with base_url http://localhost:8000/v1 and calls chat.completions.create with model Qwen/Qwen2.5-1.5B-Instruct, the messages and stream=True. Request A travels to the vLLM server, and chunks stream back into the client one by one.',
+steps:[3500,3000,3000],
+build(svg){const A=anim();
+  const L=['from openai import OpenAI','c = OpenAI(base_url=','  "http://localhost:8000/v1",','  api_key="EMPTY")','c.chat.completions.create(','  model="Qwen/Qwen2.5-1.5B-Instruct",','  messages=[…], stream=True)'];
+  const cd=card(svg,40,50,560,L,{fs:20});A(cd,100,500);cd.lines.forEach((l,i)=>A(l,300+i*400,600+i*400));
+  const sv=S('g',{},svg);box(sv,900,150,320,200,{rx:18});Tx(sv,1060,230,'vLLM',{'font-weight':700,'font-size':28});Mx(sv,1060,275,':8000',{'font-size':20,fill:C.muted});A(sv,600,1200);
+  const d=reqDot(svg,'A');A.mv(d,[[600,200],[900,200]],3700,5000,{hide:true,out:[5000,5200]});
+  A(arrow(svg,610,200,890,200,{color:C.ink,w:3}).g,3600,4200);
+  const ch=[0,1,2,3].map(i=>{const c=chip(svg,'',{w:52,h:30,fill:C.acc});A.mv(c,[[900,300],[200+i*64,450]],6600+i*500,7500+i*500,{hide:true});return c;});
+  A(arrow(svg,890,300,610,420,{color:C.acc,w:3,dash:'8 6'}).g,6400,6900);
+  A(Mx(svg,450,500,'stream',{'font-size':20,fill:C.acc,'font-weight':700}),7000,7500);
+  return A.run;}});
+
+/* 11.3 */
+D.register({act:11,num:3,id:'a11s3',title:'Measure TTFT and TPOT',
+desc:'A request is sent at t0, its first token arrives at t1 and its last, the n-th, at tn. Time to first token TTFT = t1 − t0. Time per output token TPOT = (tn − t1) / (n − 1). End-to-end latency E2E = tn − t0. vLLM exposes histograms like these on its /metrics endpoint for Prometheus (metric names: verify).',
+steps:[3000,3500,3500],
+build(svg){const A=anim();
+  const X=[150,430,610,790,970,1150],Y=170;
+  S('line',{x1:120,x2:1200,y1:Y,y2:Y,stroke:C.ink,'stroke-width':2},svg);
+  const lab=['t0','t1','','','','tn'];
+  X.forEach((x,i)=>{const l=S('line',{x1:x,x2:x,y1:Y-18,y2:Y+18,stroke:i?C.acc:C.ink,'stroke-width':4},svg);A(l,300+i*400,500+i*400);
+    if(lab[i])A(Mx(svg,x,Y+44,lab[i],{'font-weight':700}),300+i*400,600+i*400);});
+  A(bracket(svg,X[0],X[1],Y-36,'TTFT'),3100,3600);A(bracket(svg,X[1],X[2],Y-36,'TPOT',{color:C.acc}),3600,4100);
+  A(bracket(svg,X[0],X[5],Y+80,'E2E',{down:true}),4300,4800);
+  const F=['TTFT = t1 − t0','TPOT = (tn − t1) / (n − 1)','E2E = tn − t0'];
+  F.forEach((f,i)=>A(Mx(svg,80,330+i*44,f,{'text-anchor':'start','font-size':24,'font-weight':i===1?700:400}),5000+i*600,5500+i*600));
+  const m=card(svg,720,300,500,['GET /metrics','vllm:time_to_first_token_seconds','vllm:time_per_output_token_seconds'],{bold:true,fs:20});A(m,7000,7700);
+  A(tagPill(svg,1150,470,'verify'),7400,7900);
+  return A.run;}});
+
+/* 11.4 */
+D.register({act:11,num:4,id:'a11s4',title:'Load test the server',
+desc:'A benchmark client (vllm bench serve, verify) sends traffic at concurrency 1, 4, 16 and 64. The throughput bars grow and then level off while the latency marks climb (illustrative shape). Pick the concurrency where latency still meets your target.',
+steps:[3000,3500,3000],
+build(svg){const A=anim();
+  A(Mx(svg,60,50,'$ vllm bench serve …',{'text-anchor':'start'}),100,600);A(tagPill(svg,420,50,'verify'),100,600);A(tagPill(svg,1130,50,'illustrative shape'),100,600);
+  const Cc=[1,4,16,64],thr=[0.18,0.55,0.86,0.95],lat=[0.15,0.22,0.42,0.9],X=i=>300+i*230,Y0=470,H=320;
+  S('line',{x1:200,x2:1220,y1:Y0,y2:Y0,stroke:C.ink,'stroke-width':2},svg);
+  Cc.forEach((c,i)=>{Mx(svg,X(i),Y0+30,String(c),{'font-weight':700});
+    const users=S('g',{},svg);for(let u=0;u<Math.min(c,16);u++)S('circle',{cx:X(i)-45+(u%8)*13,cy:110+Math.floor(u/8)*14,r:5,fill:C.ink},users);if(c>16)Mx(users,X(i)+70,117,'×'+(c/16),{'font-size':20});A(users,400+i*600,700+i*600);
+    const b=S('rect',{x:X(i)-40,width:80,rx:6,fill:C.acc,y:Y0,height:0},svg);
+    A.fn(t=>{const p=prog(t,3200+i*500,4000+i*500);b.setAttribute('y',(Y0-thr[i]*H*p).toFixed(1));b.setAttribute('height',(thr[i]*H*p).toFixed(1));});
+    const m=S('g',{},svg);S('rect',{x:X(i)+46,y:Y0-lat[i]*H-9,width:18,height:18,fill:C.ink},m);A(m,6600+i*400,7000+i*400);
+    if(i)A(S('line',{x1:X(i-1)+55,y1:Y0-lat[i-1]*H,x2:X(i)+55,y2:Y0-lat[i]*H,stroke:C.ink,'stroke-width':3,'stroke-dasharray':'8 6'},svg),6800+i*400,7200+i*400);});
+  Mx(svg,200,Y0+30,'users',{'font-size':20,fill:C.muted,'text-anchor':'start'});
+  A(Mx(svg,X(0)-40,Y0-thr[0]*H-80,'throughput',{'font-size':20,'font-weight':700,fill:C.acc,'text-anchor':'start'}),4200,4700);
+  A(Mx(svg,X(3)+80,Y0-lat[3]*H,'latency',{'font-size':20,'font-weight':700,'text-anchor':'start'}),8200,8700);
+  return A.run;}});
+
+/* 11.5 */
+D.register({act:11,num:5,id:'a11s5',title:'Scale out with replicas',
+desc:'A load balancer spreads requests across three vLLM replicas, each on its own GPU. Requests that share a system prompt, marked with a diamond, are routed to the same replica, so its prefix cache hits; the other requests are spread round-robin.',
+steps:[3000,3500,3000],
+build(svg){const A=anim();
+  const lb=S('g',{},svg);box(lb,90,200,200,120,{rx:18,fill:C.bar});Tx(lb,190,260,'balancer',{'font-weight':700,fill:C.white});A(lb,100,600);
+  const RY=[120,280,440];RY.forEach((y,i)=>{const g=S('g',{},svg);box(g,860,y-55,300,110,{rx:16});Tx(g,960,y-12,'vLLM '+(i+1),{'font-weight':700});Mx(g,960,y+24,'GPU',{'font-size':20,fill:C.muted});A(g,300+i*200,800+i*200);
+    A(S('line',{x1:290,y1:260,x2:860,y2:y,stroke:C.line,'stroke-width':2},svg),600,1000);});
+  const reqs=[['A',0],['B',1],['C',2],['D',0],['E',1],['F',2]];
+  reqs.forEach(([l,r],i)=>{const d=reqDot(svg,l);A.mv(d,[[30,260],[190,260],[1110,RY[r]+ (i>2?0:0)]],1200+i*350,2600+i*350,{hide:true,out:[2600+i*350,2700+i*350]});});
+  const sh=['P','Q','R'].map(l=>{const g=S('g',{},svg);const d=reqDot(g,l);S('rect',{x:-9,y:-40,width:18,height:18,transform:'rotate(45 0 -31)',fill:C.ink},g);return g;});
+  sh.forEach((g,i)=>A.mv(g,[[30,260],[190,260],[1110,RY[1]]],4500+i*600,5900+i*600,{hide:true,out:[5900+i*600,6000+i*600]}));
+  A(Mx(svg,1160,RY[1]+80,'◆ cache hit ✓',{'text-anchor':'end','font-size':20,'font-weight':700,fill:C.acc}),6800,7400);
+  A(Mx(svg,575,500,'same prefix → same replica',{'font-weight':700,fill:C.acc}),7400,8100);
+  A(Mx(svg,575,140,'round-robin',{'font-size':20,fill:C.muted}),2000,2500,{out:[4300,4600]});
+  return A.run;}});
+})(window.VLLMDeck);
+</script>
+
+
+<script data-act="s4port">
+/* ============ Ported from Module 1 · Session 4: Why Inference Engines Exist ============
+   4.7 paged KV (reserve vs paged), 5.7–5.8 static vs continuous batching (two arrival patterns),
+   6.6 radix-tree prefix cache. Schedules and token counts are the session's own toy values. */
+(function(D){
+'use strict';
+const {C,S,Tx,Mx,chip,place,fade,reqDot,tagPill,hatch,hatch2,box,prog,lerp,clamp,anim,bracket}=D.kit;
+
+/* ---------- batching timeline (5.7, 5.8) ---------- */
+const STATIC=[[['A',0,3],['D',8,13]],[['B',0,8],['E',8,12]],[['C',0,2],['F',8,11]]];
+const MODES=[
+ {arr:{A:0,B:0,C:0,D:0,E:0,F:0},cont:[[['A',0,3],['E',3,7],['F',7,10]],[['B',0,8]],[['C',0,2],['D',2,7]]]},
+ {arr:{A:0,B:0,C:0,D:1,E:4,F:6},cont:[[['A',0,3],['E',4,8]],[['B',0,8]],[['C',0,2],['D',2,7],['F',7,10]]]}];
+const occ=(slot,u)=>{for(const r of slot)if(u>=r[1]&&u<r[2])return r[0];return null;};
+const startOf=(slots,r)=>{for(const s of slots)for(const x of s)if(x[0]===r)return x[1];return 0;};
+function stats(slots,end,t,arr){let fin=0,idle=0,wait=0;
+  slots.forEach(s=>{s.forEach(r=>{if(r[2]<=t)fin++;});for(let u=0;u<Math.min(t,end);u++)if(!occ(s,u))idle++;});
+  Object.keys(arr).forEach(r=>{const a=arr[r],st=startOf(slots,r);if(t>a)wait+=Math.min(t,st)-a;});return {fin,idle,wait};}
+const SD=850;
+function batchScene(m){return function(svg){
+  const A=anim(),hI=hatch(svg,'s4b'+m+'-i',C.line,C.paper,8),md=MODES[m];
+  const CX=150,CW=78,lanes=[{name:'static',slots:STATIC,end:13,ys:[70,118,166]},{name:'continuous',slots:md.cont,end:10,ys:[262,310,358]}];
+  A(tagPill(svg,1160,24,'illustrative'),100,600);
+  lanes.forEach((l,li)=>{Tx(svg,30,l.ys[0]-36,l.name,{'text-anchor':'start','font-weight':700});
+    l.ys.forEach((y,si)=>Mx(svg,110,y,'slot '+(si+1),{'text-anchor':'end','font-size':20,fill:C.muted}));});
+  for(let u=0;u<=13;u++)Mx(svg,CX+u*CW,410,String(u),{'font-size':20,fill:C.muted});
+  Mx(svg,110,410,'step',{'text-anchor':'end','font-size':20,fill:C.muted});
+  /* cells */
+  const cells=[];
+  lanes.forEach(l=>l.slots.forEach((slot,si)=>{for(let u=0;u<13;u++){const o=occ(slot,u);if(!o&&u>=l.end)continue;
+    const g=S('g',{},svg),x=CX+u*CW+3,y=l.ys[si];
+    if(o){S('rect',{x,y:y-20,width:CW-6,height:40,rx:6,fill:C.accSoft,stroke:C.ink,'stroke-width':1.5},g);Mx(g,x+(CW-6)/2,y+1,o,{'font-weight':700});}
+    else S('rect',{x,y:y-20,width:CW-6,height:40,rx:6,fill:hI,stroke:C.muted,'stroke-width':1.2,'stroke-dasharray':'4 3'},g);
+    cells.push({g,u});}}));
+  const cur=S('line',{y1:44,y2:386,stroke:C.ink,'stroke-width':2.5,'stroke-dasharray':'6 5'},svg);
+  /* arrivals */
+  Tx(svg,110,452,'arrive',{'text-anchor':'end','font-size':20,'font-weight':700,fill:C.acc});
+  const byT={};Object.keys(md.arr).forEach(r=>{(byT[md.arr[r]]=byT[md.arr[r]]||[]).push(r);});
+  Object.keys(byT).forEach(t=>{const x=CX+t*CW;S('polygon',{points:(x-9)+',432 '+(x+9)+',432 '+x+',446',fill:C.acc},svg);Mx(svg,x,468,byT[t].join(''),{'font-size':20,'font-weight':700,fill:C.acc});});
+  const cS=Mx(svg,30,505,'',{'text-anchor':'start','font-size':20}),cC=Mx(svg,30,535,'',{'text-anchor':'start','font-size':20,'font-weight':700});
+  const endS=Mx(svg,CX+13*CW+40,70,'13',{'font-size':26,'font-weight':700});
+  const fC=Mx(svg,CX+10*CW+40,262,'10',{'font-size':26,'font-weight':700,fill:C.acc});
+  A(endS,11100,11700);A(fC,11100,11700);
+  A.fn(t=>{const tf=clamp(t/SD,0,13),k=Math.floor(tf+1e-6);
+    cells.forEach(c=>fade(c.g,c.u<k?1:c.u===k?(tf-k):0));
+    const x=CX+tf*CW;cur.setAttribute('x1',x.toFixed(1));cur.setAttribute('x2',x.toFixed(1));
+    const a=stats(STATIC,13,k,md.arr),b=stats(md.cont,10,k,md.arr);
+    cS.textContent='static · done '+a.fin+'/6 · idle '+a.idle+' · queue wait '+a.wait;
+    cC.textContent='continuous · done '+b.fin+'/6 · idle '+b.idle+' · queue wait '+b.wait;});
+  return A.run;};}
+const bsteps=[...Array(13).fill(SD),1200];
+D.register({act:5,num:7,id:'a5s7',title:'Static vs continuous: one timeline',
+desc:'Ported from Session 4. Two lanes of three slots share a 13-step timeline. Six requests A to F need 3, 8, 2, 5, 4 and 3 steps, all waiting at step 0 (illustrative toy schedule). Static batching runs A, B, C and leaves freed slots idle until B ends at step 8, then runs D, E, F, finishing at step 13 with 14 idle slot-steps and 24 steps of total queue wait. Continuous batching fills each freed slot on the next step and finishes at step 10 with 5 idle slot-steps and 12 steps of queue wait.',
+steps:bsteps,build:batchScene(0)});
+D.register({act:5,num:8,id:'a5s8',title:'Late arrivals wait in queue',
+desc:'Ported from Session 4. The same two lanes, but D arrives at step 1, E at step 4 and F at step 6, marked in the arrivals row (illustrative). Static batching makes them wait for batch 1 to end at step 8: 7, 4 and 2 steps, 13 in total. Continuous batching starts D at step 2, E at once and F at step 7: 2 steps of queue wait in total. Queue wait comes before any prompt processing, so it adds straight to time to first token.',
+steps:bsteps,build:batchScene(1)});
+
+/* ---------- 4.7 reserve vs paged ---------- */
+const BS=4,NB=32,PD=1700;
+const naive=[{slots:[],wait:[]},{slots:[['R1',5],['R2',3]],wait:[]},{slots:[['R1',5],['R2',3],['R3',6],['R4',2]],wait:[]},
+ {slots:[['R1',9],['R2',7],['R3',10],['R4',6]],wait:[]},{slots:[['R1',10],['R2',8],['R3',11],['R4',7]],wait:['R5','R6']},
+ {slots:[['R1',11],['R5',4],['R3',12],['R4',8]],wait:['R6']},{slots:[['R1',11],['R5',4],['R3',12],['R4',8]],wait:['R6']}];
+const ptok=[{},{R1:5,R2:3},{R1:5,R2:3,R3:6,R4:2},{R1:9,R2:7,R3:10,R4:6},{R1:10,R2:8,R3:11,R4:7,R5:4,R6:3},{R1:11,R3:12,R4:8,R5:5,R6:4},{R1:11,R3:12,R4:8,R5:5,R6:4}];
+const perm=[3,17,9,26,12,0,21,6,30,14,1,24,10,19,28,5,15,31,8,22,2,13,27,18,4,25,11,29,7,20,16,23];
+const paged=[];(function(){let free=perm.slice();const own={};
+  ptok.forEach(map=>{Object.keys(own).forEach(r=>{if(!(r in map)){free=own[r].concat(free);delete own[r];}});
+    ['R1','R2','R3','R4','R5','R6'].forEach(r=>{if(!(r in map))return;own[r]=own[r]||[];const need=Math.ceil(map[r]/BS);while(own[r].length<need)own[r].push(free.shift());});
+    const snap={};Object.keys(own).forEach(r=>{snap[r]=own[r].slice();});paged.push({owned:snap,tokens:map});});})();
+D.register({act:4,num:7,id:'a4s7',title:'Six requests: reserve vs page',
+desc:'Ported from Session 4. Two memory panels of 32 blocks, 4 tokens per block, 32-token maximum (illustrative sizes). Left, reserve for maximum length: each request takes 8 blocks in a row, so only 4 requests fit, most reserved blocks stay empty, and R5 and R6 must wait. Right, paged: each request takes a block only when its last one is full, anywhere in memory, recorded in its block table, so R5 and R6 start at once. When R2 finishes its blocks return to the pool. At the end the reserved panel runs 4 requests with R6 waiting; the paged panel runs 5 with no queue.',
+steps:Array(7).fill(PD),
+build(svg){const A=anim(),hR=hatch(svg,'s4p-r',C.line,C.paper,7);
+  A(tagPill(svg,1170,24,'illustrative sizes'),100,600);
+  Tx(svg,50,40,'reserve max length',{'text-anchor':'start','font-weight':700});Tx(svg,690,40,'paged',{'text-anchor':'start','font-weight':700});
+  const CWB=66,CHB=58,mk=(ox)=>{const cells=[];for(let b=0;b<NB;b++){const x=ox+(b%8)*CWB,y=66+Math.floor(b/8)*CHB,g=S('g',{},svg);
+    const r=S('rect',{x,y,width:CWB-6,height:CHB-6,rx:5,fill:C.paper,stroke:C.line,'stroke-width':1.5,'stroke-dasharray':'3 3'},g);
+    const l=Mx(g,x+(CWB-6)/2,y+20,'',{'font-size':20,'font-weight':700});const bar=S('rect',{x:x+6,y:y+CHB-20,height:7,width:0,fill:C.ink},g);
+    cells.push({r,l,bar,x});}return cells;};
+  const L=mk(50),R=mk(690);
+  const set=(c,state,owner,fill)=>{c.r.setAttribute('fill',state==='data'?C.accSoft:state==='res'?hR:C.paper);c.r.setAttribute('stroke',state==='free'?C.line:C.ink);
+    c.r.setAttribute('stroke-dasharray',state==='free'?'3 3':state==='res'?'6 4':'');c.l.textContent=owner||'';c.l.setAttribute('fill',state==='res'?C.muted:C.ink);
+    c.bar.setAttribute('width',state==='data'?((CWB-18)*fill/BS).toFixed(1):0);};
+  const t1=Mx(svg,50,322,'',{'text-anchor':'start','font-size':20}),t2=Mx(svg,50,352,'',{'text-anchor':'start','font-size':20}),t3=Mx(svg,50,382,'',{'text-anchor':'start','font-size':20,'font-weight':700});
+  const u1=Mx(svg,690,322,'',{'text-anchor':'start','font-size':20}),u2=Mx(svg,690,352,'',{'text-anchor':'start','font-size':20}),u3=Mx(svg,690,382,'',{'text-anchor':'start','font-size':20,'font-weight':700,fill:C.acc});
+  Tx(svg,690,430,'block tables',{'text-anchor':'start','font-size':20,'font-weight':700});
+  const bt=[0,1,2,3,4,5].map(i=>Mx(svg,690+(i%3)*190,470+Math.floor(i/3)*34,'',{'text-anchor':'start','font-size':20}));
+  const wq=Mx(svg,50,450,'',{'text-anchor':'start','font-size':22,'font-weight':700});
+  A.fn(t=>{const f=Math.min(6,Math.floor(t/PD+0.3));
+    const nf=naive[f];let data=0,res=0;
+    L.forEach((c,b)=>{const o=nf.slots[Math.floor(b/8)],idx=b%8;if(!o){set(c,'free');return;}const used=Math.ceil(o[1]/BS);
+      if(idx<used){set(c,'data',o[0],Math.min(BS,o[1]-idx*BS));data++;}else{set(c,'res',o[0]);res++;}});
+    t1.textContent='running '+nf.slots.length;t2.textContent='blocks with data '+data+' · free '+(NB-nf.slots.length*8);t3.textContent='reserved but empty '+res;
+    wq.textContent=nf.wait.length?'waiting: '+nf.wait.join(' '):'';
+    const pf=paged[f],own={};Object.keys(pf.owned).forEach(r=>pf.owned[r].forEach((blk,k)=>{own[blk]=[r,k];}));let used=0,slack=0;
+    R.forEach((c,b)=>{const o=own[b];if(!o){set(c,'free');return;}set(c,'data',o[0],Math.min(BS,pf.tokens[o[0]]-o[1]*BS));used++;});
+    Object.keys(pf.owned).forEach(r=>{slack+=pf.owned[r].length*BS-pf.tokens[r];});
+    u1.textContent='running '+Object.keys(pf.owned).length+' · waiting none';u2.textContent='blocks with data '+used+' · free '+(NB-used);u3.textContent='empty slots in blocks '+slack;
+    const keys=Object.keys(pf.owned).sort();bt.forEach((e,i)=>{e.textContent=keys[i]?keys[i]+' → '+pf.owned[keys[i]].join(' '):'';});});
+  return A.run;}});
+
+/* ---------- 6.6 radix tree ---------- */
+const N={root:{x:20,y:105,w:50,label:'root',tok:null,p:null},S:{x:90,y:105,w:95,label:'System prompt',tok:300,p:'root'},F:{x:210,y:60,w:95,label:'Examples',tok:500,p:'S'},
+ G:{x:210,y:160,w:95,label:'Other instr.',tok:200,p:'S'},Q1:{x:330,y:20,w:80,label:'Question 1',tok:20,p:'F'},Q2:{x:330,y:95,w:80,label:'Question 2',tok:15,p:'F'},
+ Q3:{x:330,y:160,w:80,label:'Question 3',tok:25,p:'G'},A1:{x:435,y:20,w:80,label:'Answer 1',tok:60,p:'Q1'},FU:{x:540,y:20,w:85,label:'Follow-up',tok:15,p:'A1'}};
+const RF=[{s:{},t1:'',t2:''},
+ {s:{root:'c',S:'n',F:'n',Q1:'n',A1:'n'},t1:'request 1: reused 0 · computed 820',t2:'total: reused 0 · computed 820'},
+ {s:{root:'c',S:'h',F:'h',Q1:'c',A1:'c',Q2:'n'},t1:'request 2: reused 800 · computed 15',t2:'total: reused 800 · computed 835'},
+ {s:{root:'c',S:'h',F:'h',Q1:'h',A1:'h',Q2:'c',FU:'n'},t1:'request 3: reused 880 · computed 15',t2:'total: reused 1,680 · computed 850'},
+ {s:{root:'c',S:'h',F:'c',Q1:'c',A1:'c',Q2:'c',FU:'c',G:'n',Q3:'n'},t1:'request 4: reused 300 · computed 225',t2:'total: reused 1,980 · computed 1,075'},
+ {s:{root:'c',S:'c',F:'c',Q1:'c',A1:'c',Q2:'e',FU:'c',G:'c',Q3:'c'},t1:'evict LRU leaf: Question 2',t2:'total: reused 1,980 · computed 1,075'},
+ {s:{root:'c',S:'c',F:'c',Q1:'c',A1:'c',FU:'c',G:'c',Q3:'c'},t1:'1,980 of 3,055 prompt tokens reused ≈ 65%',t2:'reused 1,980 · computed 1,075'}];
+D.register({act:6,num:6,id:'a6s6',title:'A radix tree shares prefixes',
+desc:'Ported from Session 4: a prefix cache drawn as a radix tree, the idea behind SGLang\'s RadixAttention. Request 1 computes system prompt (300 tokens), examples (500), question 1 (20) and stores answer 1 (60). Request 2 reuses 800 and computes question 2 (15). Request 3, a follow-up, reuses 880 and computes 15. Request 4 reuses only the system prompt (300) and computes 225. Under memory pressure the least recently used leaf, question 2, is evicted. In total 1,980 of 3,055 prompt tokens, about 65 percent, are reused (illustrative token counts). Reused nodes are thick-bordered and marked reused; computed nodes are dashed and hatched; evicted nodes are dotted.',
+steps:Array(7).fill(PD),
+build(svg){const A=anim(),hN=hatch2(svg,'s4r-n',C.ink,C.paper,7);
+  A(tagPill(svg,1150,24,'illustrative token counts'),100,600);A(Mx(svg,1250,60,'SGLang · RadixAttention',{'text-anchor':'end','font-size':20,fill:C.muted}),100,600);
+  const sx=v=>30+v*1.88,sy=v=>70+v*1.72,NH=66;
+  const EG=S('g',{},svg),NG=S('g',{},svg);
+  const tl1=Mx(svg,40,470,'',{'text-anchor':'start','font-size':24,'font-weight':700}),tl2=Mx(svg,40,510,'',{'text-anchor':'start','font-size':22});
+  A.fn(t=>{const f=RF[Math.min(6,Math.floor(t/PD+0.3))];EG.innerHTML='';NG.innerHTML='';
+    Object.keys(N).forEach(k=>{const n=N[k],st=f.s[k];if(!st||!n.p||!f.s[n.p])return;const p=N[n.p];
+      S('line',{x1:sx(p.x+p.w),y1:sy(p.y)+NH/2,x2:sx(n.x),y2:sy(n.y)+NH/2,stroke:st==='h'?C.acc:C.muted,'stroke-width':st==='h'?5:2,'stroke-dasharray':st==='e'?'4 4':''},EG);});
+    Object.keys(N).forEach(k=>{const n=N[k],st=f.s[k];if(!st)return;const x=sx(n.x),y=sy(n.y),w=n.w*1.88;
+      let fill=C.paper,stroke=C.ink,dash='',sw=2,tag='cached',op=1;
+      if(st==='n'){fill=hN;dash='7 5';tag='computed';}if(st==='h'){fill=C.accSoft;stroke=C.acc;sw=5;tag='reused';}if(st==='e'){stroke=C.muted;dash='3 4';tag='evicted';op=0.55;}
+      const g=S('g',{opacity:op},NG);S('rect',{x,y,width:w,height:NH,rx:8,fill,stroke,'stroke-width':sw,'stroke-dasharray':dash},g);
+      if(st==='n'){S('rect',{x:x+8,y:y+6,width:w-16,height:26,rx:4,fill:C.paper},g);}
+      Tx(g,x+w/2,y+20,n.label,{'font-size':20,'font-weight':700});
+      if(n.tok!=null)Tx(g,x+w/2,y+48,n.tok+' · '+tag,{'font-size':20,fill:st==='h'?C.acc:C.ink,'font-weight':st==='h'?700:400});});
+    tl1.textContent=f.t1;tl2.textContent=f.t2;});
+  return A.run;}});
+})(window.VLLMDeck);
+</script>
+
+<script>VLLMDeck.start();</script>
+</body>
+</html>
